@@ -150,11 +150,13 @@ export class ProfileSection {
     heroName.textContent = this.profile.name || "ELISA";
     heroText.appendChild(heroName);
 
-    const nickBadge = document.createElement("div");
-    nickBadge.className = "lp-profile-nick-badge";
-    const nickVal = (this.profile.nickname && String(this.profile.nickname).trim()) || "サンプル";
-    nickBadge.innerHTML = `<span class="lp-nick-label">NICKNAME</span> <span class="lp-nick-val">${escapeHtml(nickVal)}</span>`;
-    heroText.appendChild(nickBadge);
+    const nickText = this.profile.nickname ? String(this.profile.nickname).trim() : "";
+    if (nickText) {
+      const nickBadge = document.createElement("div");
+      nickBadge.className = "lp-profile-nick-badge";
+      nickBadge.innerHTML = `<span class="lp-nick-label">NICKNAME</span> <span class="lp-nick-val">${escapeHtml(nickText)}</span>`;
+      heroText.appendChild(nickBadge);
+    }
 
     heroInner.appendChild(heroText);
 
@@ -285,11 +287,12 @@ export class ProfileSection {
     nameBlock.appendChild(mainName);
     headerGroup.appendChild(nameBlock);
 
-    // ② NICKNAME バッジ
-    if (this.profile.nickname) {
+    // ② NICKNAME バッジ (未設定時は枠・ラベル含めて非表示)
+    const nickText = this.profile.nickname ? String(this.profile.nickname).trim() : "";
+    if (nickText) {
       const nickBadge = document.createElement("div");
       nickBadge.className = "lp-profile-nick-badge";
-      nickBadge.innerHTML = `<span class="lp-nick-label">NICKNAME</span> <span class="lp-nick-val">${escapeHtml(this.profile.nickname)}</span>`;
+      nickBadge.innerHTML = `<span class="lp-nick-label">NICKNAME</span> <span class="lp-nick-val">${escapeHtml(nickText)}</span>`;
       headerGroup.appendChild(nickBadge);
     }
 
