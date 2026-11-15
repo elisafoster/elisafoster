@@ -1077,6 +1077,9 @@
   border-radius: 20px;
   position: relative;
   overflow: hidden;
+  /* 角丸枠でのクリッピングをSafari等含め確実に効かせる */
+  isolation: isolate;
+  -webkit-mask-image: -webkit-radial-gradient(white, black);
   box-shadow: 0 8px 28px rgba(14, 165, 233, 0.28);
 }
 
@@ -1141,6 +1144,7 @@
   .lp-profile-banner-hero {
     min-height: 270px; /* 従来の180pxから1.5倍に拡大 */
     border-radius: 16px;
+    overflow: hidden;
   }
   .lp-profile-banner-hero-inner {
     padding: 24px 20px;
@@ -1149,20 +1153,24 @@
   .lp-profile-banner-hero-text {
     max-width: 60%;
     z-index: 2;
+    position: relative;
   }
   .lp-profile-banner-name {
     font-size: clamp(3.8rem, 14vw, 5.8rem);
   }
   .lp-profile-banner-hero-visual {
-    right: 0;
+    position: absolute;
+    left: calc(100% * 2 / 3);
+    right: auto;
     top: 0;
     bottom: 0;
     height: 100%;
     width: auto;
     max-width: none;
+    transform: translateX(-50%);
     display: flex;
     align-items: flex-end;
-    justify-content: flex-end;
+    justify-content: center;
     z-index: 1;
     pointer-events: none;
   }
@@ -1172,7 +1180,7 @@
     width: auto;
     max-width: none;
     object-fit: contain;
-    object-position: bottom right;
+    object-position: bottom center;
     filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.2));
   }
 }
@@ -1180,9 +1188,6 @@
 @media (max-width: 480px) {
   .lp-profile-banner-hero-inner {
     padding: 20px 16px;
-  }
-  .lp-profile-banner-hero-visual {
-    right: -10px;
   }
 }
 
