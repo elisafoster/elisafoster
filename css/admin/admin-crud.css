@@ -2872,6 +2872,10 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   flex-direction: column;
   gap: 20px;
   padding-bottom: 40px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .admin-section-header-bar {
@@ -2880,6 +2884,10 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .admin-section-header-actions {
@@ -2903,6 +2911,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .admin-section-header-main {
@@ -2935,6 +2944,10 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .admin-section-card {
@@ -2945,6 +2958,11 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
   transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
   user-select: none;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .admin-section-card.is-dragging {
@@ -3183,6 +3201,10 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   margin-top: 14px;
   transition: all 0.25s ease;
   user-select: text;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .admin-section-card.is-closed .admin-section-form-content {
@@ -3193,6 +3215,10 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   gap: 16px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .admin-section-form-grid.is-profile {
@@ -3203,6 +3229,10 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .admin-section-form-label {
@@ -3211,20 +3241,32 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   font-weight: 500;
 }
 
-.admin-section-form-group .admin-form-input {
-  box-sizing: border-box;
+/* セクション設定内の全入力・選択要素の幅制御とボックスサイジング徹底 */
+.admin-section-card input[type="text"],
+.admin-section-card select,
+.admin-section-card .admin-form-input,
+.admin-section-form-content input[type="text"],
+.admin-section-form-content select,
+.admin-section-form-content .admin-form-input {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
 }
 
 .admin-section-static-notice {
-  height: 38px;
+  min-height: 38px;
   background: rgba(15, 23, 42, 0.45);
   border: 1px dashed rgba(56, 189, 248, 0.3);
   border-radius: 6px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 12px;
+  padding: 6px 12px;
   box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .admin-section-static-pill {
@@ -3245,26 +3287,39 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
 /* 2カラムレイアウト (左: 項目設定・画像3種、右: セクション名・プレビュー) */
 .admin-section-content-layout {
   display: grid;
-  grid-template-columns: minmax(320px, 1.15fr) minmax(360px, 1.35fr);
+  grid-template-columns: minmax(300px, 1.15fr) minmax(320px, 1.35fr);
   gap: 24px;
   align-items: start;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .admin-section-left-col {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .admin-section-right-col {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .admin-section-image-box {
@@ -3276,6 +3331,10 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   flex-direction: column;
   gap: 8px;
   transition: border-color 0.2s ease;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .admin-section-image-box:hover {
@@ -3287,23 +3346,36 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .admin-section-image-path-hint {
   font-size: 11px;
   color: #64748b;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  word-break: break-all;
+  max-width: 100%;
 }
 
 .admin-section-image-control-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .admin-section-image-control-row .admin-form-input {
   box-sizing: border-box;
   font-size: 13px;
+  width: 100%;
+  min-width: 0;
 }
 
 .admin-section-image-control-row .app-btn {
@@ -3317,6 +3389,17 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.admin-section-names-grid .admin-section-form-group {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 /* 組み合わせリアルタイムプレビュー枠 */
@@ -3527,11 +3610,14 @@ input[type="time"]::-webkit-calendar-picker-indicator {
 
 @media (max-width: 900px) {
   .admin-section-content-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: 100%;
+    min-width: 0;
+    gap: 20px;
   }
 
   .admin-section-names-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: 100%;
+    min-width: 0;
   }
 
   .admin-section-card-header {
@@ -3540,9 +3626,113 @@ input[type="time"]::-webkit-calendar-picker-indicator {
     gap: 12px;
   }
 
+  .admin-section-card-header-left {
+    width: 100%;
+    min-width: 0;
+  }
+
   .admin-section-card-header-right {
     width: 100%;
+    min-width: 0;
     justify-content: space-between;
+  }
+}
+
+@media (max-width: 768px) {
+  .admin-section-card {
+    padding: 14px 12px;
+    border-radius: 10px;
+  }
+
+  .admin-section-header-bar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .admin-section-header-title-group {
+    width: 100%;
+  }
+
+  .admin-section-header-actions {
+    width: 100%;
+    display: flex;
+    gap: 8px;
+  }
+
+  .admin-section-header-actions .app-btn {
+    flex: 1;
+    min-width: 0;
+    justify-content: center;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .admin-section-content-layout {
+    grid-template-columns: 100%;
+    gap: 16px;
+  }
+
+  .admin-section-image-box {
+    padding: 10px 10px;
+  }
+
+  /* ラベルと補足パスの縦並び化 */
+  .admin-section-image-label-bar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+
+  .admin-section-image-path-hint {
+    font-size: 10.5px;
+    word-break: break-all;
+  }
+
+  .admin-section-type-radio-group {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 8px;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .admin-section-radio-btn-label {
+    font-size: 12px;
+    padding: 4px 8px;
+  }
+
+  .admin-section-static-notice {
+    height: auto;
+    min-height: 38px;
+    padding: 6px 10px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .admin-section-static-text {
+    white-space: normal;
+    word-break: break-all;
+    line-height: 1.4;
+  }
+
+  .admin-section-preview-title {
+    font-size: 11.5px;
+    flex-wrap: wrap;
+  }
+
+  .admin-section-combined-stage {
+    min-height: 150px;
+  }
+}
+
+@media (max-width: 480px) {
+  .admin-section-card {
+    padding: 12px 10px;
+  }
+
+  .admin-section-title {
+    font-size: 14px;
   }
 }
 
