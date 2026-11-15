@@ -190,15 +190,27 @@ export class ProfileSection {
     const leftCol = document.createElement("div");
     leftCol.className = "lp-profile-banner-left-col";
 
-    // キャッチフレーズ (立ち絵表示形式と同じ: 一番左に縦線のみの引用表示)
-    const phraseText = (this.profile.comment && String(this.profile.comment).trim()) || "サンプルキャッチフレーズ";
+    // キャッチフレーズ (未設定時は領域を維持したまま非表示: visibility: hidden)
+    const phraseText = this.profile.comment ? String(this.profile.comment).trim() : "";
     const phraseQuote = document.createElement("blockquote");
     phraseQuote.className = "lp-profile-quote-block lp-profile-catchphrase-quote";
-    phraseQuote.innerHTML = `
-      <span class="lp-profile-quote-mark start">“</span>
-      <span class="lp-profile-quote-text">${escapeHtml(phraseText)}</span>
-      <span class="lp-profile-quote-mark end">”</span>
-    `;
+    if (!phraseText) {
+      phraseQuote.style.visibility = "hidden";
+      phraseQuote.classList.add("is-hidden");
+      phraseQuote.setAttribute("aria-hidden", "true");
+      phraseQuote.innerHTML = `
+        <span class="lp-profile-quote-mark start">“</span>
+        <span class="lp-profile-quote-text">&nbsp;</span>
+        <span class="lp-profile-quote-mark end">”</span>
+      `;
+    } else {
+      phraseQuote.style.visibility = "visible";
+      phraseQuote.innerHTML = `
+        <span class="lp-profile-quote-mark start">“</span>
+        <span class="lp-profile-quote-text">${escapeHtml(phraseText)}</span>
+        <span class="lp-profile-quote-mark end">”</span>
+      `;
+    }
     leftCol.appendChild(phraseQuote);
 
     // 自己紹介 (立ち絵表示形式と同じ: 一番左に縦線のみの引用表示)
@@ -296,17 +308,28 @@ export class ProfileSection {
       headerGroup.appendChild(nickBadge);
     }
 
-    // ③ キャッチフレーズ (引用表示)
-    if (this.profile.comment) {
-      const phraseQuote = document.createElement("blockquote");
-      phraseQuote.className = "lp-profile-quote-block lp-profile-catchphrase-quote";
+    // ③ キャッチフレーズ (未設定時は領域を維持したまま非表示: visibility: hidden)
+    const phraseText = this.profile.comment ? String(this.profile.comment).trim() : "";
+    const phraseQuote = document.createElement("blockquote");
+    phraseQuote.className = "lp-profile-quote-block lp-profile-catchphrase-quote";
+    if (!phraseText) {
+      phraseQuote.style.visibility = "hidden";
+      phraseQuote.classList.add("is-hidden");
+      phraseQuote.setAttribute("aria-hidden", "true");
       phraseQuote.innerHTML = `
         <span class="lp-profile-quote-mark start">“</span>
-        <span class="lp-profile-quote-text">${escapeHtml(this.profile.comment)}</span>
+        <span class="lp-profile-quote-text">&nbsp;</span>
         <span class="lp-profile-quote-mark end">”</span>
       `;
-      headerGroup.appendChild(phraseQuote);
+    } else {
+      phraseQuote.style.visibility = "visible";
+      phraseQuote.innerHTML = `
+        <span class="lp-profile-quote-mark start">“</span>
+        <span class="lp-profile-quote-text">${escapeHtml(phraseText)}</span>
+        <span class="lp-profile-quote-mark end">”</span>
+      `;
     }
+    headerGroup.appendChild(phraseQuote);
 
     leftCol.appendChild(headerGroup);
 

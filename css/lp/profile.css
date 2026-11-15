@@ -245,6 +245,13 @@
      0 0 12px rgba(255, 255, 255, 0.95);
 }
 
+.lp-profile-catchphrase-quote.is-hidden {
+  visibility: hidden !important;
+  border-left-color: transparent !important;
+  user-select: none;
+  pointer-events: none;
+}
+
 .lp-profile-quote-mark {
   font-size: 1.7rem;
   font-family: Georgia, serif;
