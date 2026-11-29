@@ -2,7 +2,7 @@
  * スケジュール表画像生成モーダル (クライアントサイド Canvas 合成)
  *
  * レイヤー順 (奥 → 手前):
- *   1. キャラクター立ち絵
+ *   1. キャラクター立ち絵 (assets/schedule/image 内画像を表示フレームにフィット描画)
  *   2. 背景 (schedule_background.png / 立ち絵が見える透過窓つき)
  *   3. スケジュール枠 (large / small x2 / holiday) + コメント枠 (comment.png)
  *   4. 日にち画像 (date.png)
@@ -17,6 +17,8 @@ import { Toast } from "../common/toast.js?v=20261025_single_toast";
 const CANVAS_W = 1920;
 const CANVAS_H = 1080;
 const TABLE_DIR = "assets/schedule/table";
+const IMAGE_DIR = "assets/schedule/image";
+const DEFAULT_IMAGES = ["schedule_image1.jpg"];
 
 const DAY_FILES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const DAY_LABELS = ["月", "火", "水", "木", "金", "土", "日"];
@@ -31,7 +33,6 @@ const IMG_PATHS = {
 };
 
 // ---- レイアウト定数 (1920x1080 基準) ----
-// 添付レイアウト画像 (1024x576) を 1920x1080 に換算した値
 const ROW_X = 108; // スケジュール枠の左端
 const ROW_W = 1052; // スケジュール枠の幅 (1557x164 を縮小)
 const ROW_Y0 = 202; // 1行目の上端
@@ -47,9 +48,74 @@ const DAY_ICON_H = 67;
 const DAY_ICON_X = 96;
 const DAY_ICON_DY = 45;
 const COMMENT_RECT = { x: 1178, y: 892, w: 731, h: 180 };
-const STANDING_BOX = { cx: 1543, bottom: 858, h: 820 };
+// 背景画像 (schedule_background.png) 右側の表示フレーム透過窓 (X=1234..1842, Y=237..853)
+const STANDING_FRAME = { x: 1234, y: 237, w: 609, h: 617 };
 
 const FONT_FAMILY = '"Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif';
+
+// ---- 立ち絵ライブラリキャッシュ (assets/schedule/image) ----
+const scheduleImageSet = new Set(DEFAULT_IMAGES);
+const uploadedDataUrlMap = new Map();
+
+function resolveScheduleImageUrl(fileOrUrl) {
+  if (!fileOrUrl) return `${IMAGE_DIR}/${DEFAULT_IMAGES[0]}`;
+  if (uploadedDataUrlMap.has(fileOrUrl)) return uploadedDataUrlMap.get(fileOrUrl);
+  if (
+    fileOrUrl.startsWith("http://") ||
+    fileOrUrl.startsWith("https://") ||
+    fileOrUrl.startsWith("data:") ||
+    fileOrUrl.startsWith("blob:") ||
+    fileOrUrl.startsWith("assets/")
+  ) {
+    return fileOrUrl;
+  }
+  return api.resolveAssetUrl(fileOrUrl, "schedule/image");
+}
+
+async function fetchScheduleImageFiles() {
+  let files = null;
+  try {
+    const workerRes = await api.request(
+      `/api/github/contents?path=${encodeURIComponent(IMAGE_DIR)}`,
+      { method: "GET" },
+      true
+    );
+    if (workerRes && workerRes.success && Array.isArray(workerRes.files)) {
+      files = workerRes.files;
+    }
+  } catch (e) {}
+
+  if (!files) {
+    try {
+      let patRecord = null;
+      try {
+        patRecord = await api.getTable("githubPAT", 1, true);
+      } catch (e) {}
+      const owner = patRecord?.github_repo_owner || "elisafoster";
+      const repo = patRecord?.github_repo_name || "elisafoster";
+      const pat = patRecord?.github_pat;
+      const headers = { Accept: "application/vnd.github.v3+json" };
+      if (pat) headers["Authorization"] = `token ${pat}`;
+      const ghUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${IMAGE_DIR}`;
+      const res = await fetch(ghUrl, { headers });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) files = data;
+      }
+    } catch (e) {}
+  }
+
+  if (Array.isArray(files)) {
+    files.forEach((item) => {
+      const name = typeof item === "string" ? item : item?.name;
+      const type = typeof item === "string" ? "file" : item?.type;
+      if (type === "file" && name && !name.startsWith(".")) {
+        scheduleImageSet.add(name);
+      }
+    });
+  }
+  return Array.from(scheduleImageSet);
+}
 
 // ---- ユーティリティ ----
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -188,6 +254,8 @@ export async function renderTable(canvas, state) {
   canvas.height = CANVAS_H;
   ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
+  const standingSrc = resolveScheduleImageUrl(state.standingFile || state.standingUrl);
+
   const [bg, frameLarge, frameSmall, frameHoliday, commentImg, dateImg, standing, ...dayImgs] = await Promise.all([
     loadImage(IMG_PATHS.background),
     loadImage(IMG_PATHS.large),
@@ -195,15 +263,23 @@ export async function renderTable(canvas, state) {
     loadImage(IMG_PATHS.holiday),
     loadImage(IMG_PATHS.comment),
     loadImage(IMG_PATHS.date),
-    loadImage(state.standingUrl),
+    loadImage(standingSrc),
     ...DAY_FILES.map((f) => loadImage(`${TABLE_DIR}/${f}.png`)),
   ]);
 
-  // 1. 立ち絵 (最背面)
+  // 1. 立ち絵 (最背面 / 表示フレームの透過窓にフィットするようクリップ＋カバー描画)
   if (standing) {
-    const h = STANDING_BOX.h;
-    const w = (standing.width / standing.height) * h;
-    ctx.drawImage(standing, STANDING_BOX.cx - w / 2, STANDING_BOX.bottom - h, w, h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(STANDING_FRAME.x, STANDING_FRAME.y, STANDING_FRAME.w, STANDING_FRAME.h);
+    ctx.clip();
+    const scale = Math.max(STANDING_FRAME.w / standing.width, STANDING_FRAME.h / standing.height);
+    const drawW = standing.width * scale;
+    const drawH = standing.height * scale;
+    const drawX = STANDING_FRAME.x + (STANDING_FRAME.w - drawW) / 2;
+    const drawY = STANDING_FRAME.y + (STANDING_FRAME.h - drawH) / 2;
+    ctx.drawImage(standing, drawX, drawY, drawW, drawH);
+    ctx.restore();
   }
 
   // 2. 背景
@@ -219,7 +295,6 @@ export async function renderTable(canvas, state) {
   // 3〜6. 各曜日
   for (let i = 0; i < 7; i++) {
     const rowY = ROW_Y0 + i * ROW_PITCH;
-    const day = addDays(state.monday, i);
     const picks = [state.rows[i].s1, state.rows[i].s2].filter(Boolean);
 
     // 3. スケジュール枠
@@ -317,12 +392,479 @@ export async function renderTable(canvas, state) {
 }
 
 /**
+ * スケジュール表立ち絵 画像アップロードモーダル (assets/schedule/image へ保存)
+ */
+function openScheduleTableImageUploadModal({ schedules, savedState }) {
+  const wrap = document.createElement("div");
+  wrap.className = "admin-upload-dialog-wrap";
+
+  let selectedImg = null;
+  let currentBlob = null;
+  let isSizeValid = true;
+
+  // 表示フレーム (609x617) と同比率の高解像度クロップキャンバス
+  const targetW = 900;
+  const targetH = 912;
+  const maxSizeBytes = 2 * 1024 * 1024; // 2MB
+  const maxKB = Math.round(maxSizeBytes / 1024);
+
+  wrap.innerHTML = `
+    <div style="font-size: 0.88rem; color: #94a3b8; background: rgba(15, 23, 42, 0.6); padding: 12px 16px; border-radius: var(--radius-sm); border: 1px solid rgba(255, 255, 255, 0.08); line-height: 1.6;">
+      <div>項目: <strong style="color: #60a5fa; font-size: 0.95rem;">スケジュール表 キャラクター画像</strong> (保存先: <code>${esc(IMAGE_DIR)}</code>)</div>
+      <div>対応形式: <code>.png, .jpg, .jpeg, .webp</code> ｜ 容量上限: <code>2MB (${maxKB} KB)</code> ｜ フレーム比率: <code>${targetW} × ${targetH} px (表示枠フィット)</code></div>
+    </div>
+
+    <div class="admin-upload-dropzone" id="upload-dropzone-schedtbl">
+      <input type="file" id="upload-file-input-schedtbl" accept=".png,.jpg,.jpeg,.webp" style="display: none;" />
+      <span style="font-size: 2.2rem;">📁</span>
+      <div style="font-weight: 700; color: #f8fafc; font-size: 1rem;">画像ファイルを選択</div>
+      <div style="font-size: 0.8rem; color: #94a3b8;">クリックしてスケジュール表のフレームに表示する画像を選択してください</div>
+    </div>
+
+    <div id="crop-stage-schedtbl" class="admin-upload-crop-wrapper" style="display: none;">
+      <div class="crop-header">
+        <div class="crop-header-title">
+          <span>✂</span>
+          <span>表示フレーム合わせ (${targetW}×${targetH})</span>
+        </div>
+        <div class="crop-header-hint">ドラッグで移動 / スライダーでズーム</div>
+      </div>
+
+      <div class="admin-upload-crop-container">
+        <div class="crop-canvas-box">
+          <canvas id="crop-canvas-schedtbl" class="admin-upload-crop-canvas"></canvas>
+        </div>
+      </div>
+
+      <div class="crop-controls">
+        <div class="crop-zoom-label">
+          <span>🔍</span> <span>ズーム:</span>
+        </div>
+        <input type="range" id="crop-zoom-slider-schedtbl" class="crop-zoom-slider" min="0.1" max="3" step="0.005" value="1" />
+        <button type="button" id="crop-cover-btn-schedtbl" class="crop-btn">枠にフィット</button>
+        <button type="button" id="crop-contain-btn-schedtbl" class="crop-btn">全体表示</button>
+        <button type="button" id="crop-center-btn-schedtbl" class="crop-btn">中央揃え</button>
+      </div>
+
+      <div class="crop-status-card">
+        <div class="crop-resolution-label">
+          仕上がり解像度: <strong class="crop-resolution-val">${targetW} × ${targetH} px</strong>
+        </div>
+        <span id="crop-size-badge-schedtbl" class="crop-size-badge is-ok">-- KB / ${maxKB} KB OK</span>
+      </div>
+    </div>
+
+    <div class="admin-form-group" style="margin-bottom: 0;">
+      <label class="admin-form-label">
+        ファイル名 (半角英数字, ハイフン, アンダースコアのみ)
+        <span class="admin-form-label-required">*必須</span>
+      </label>
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <input class="admin-form-input" id="upload-filename-input-schedtbl" placeholder="例: schedule_image2" style="flex: 1;" />
+        <span id="upload-ext-label-schedtbl" style="color: #60a5fa; font-weight: 700; font-size: 0.95rem;">.jpg</span>
+      </div>
+      <span id="upload-name-error-schedtbl" style="color: #f87171; font-size: 0.78rem; display: none; margin-top: 4px;">
+        半角英数字、ハイフン、アンダースコアのみ使用可能です
+      </span>
+    </div>
+  `;
+
+  const footer = document.createElement("div");
+  footer.style.cssText = "display: flex; justify-content: flex-end; gap: 12px; width: 100%;";
+
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "app-btn app-btn-secondary";
+  cancelBtn.textContent = "キャンセル";
+
+  const uploadBtn = document.createElement("button");
+  uploadBtn.type = "button";
+  uploadBtn.className = "app-btn app-btn-primary";
+  uploadBtn.textContent = "アップロード";
+  uploadBtn.disabled = true;
+
+  footer.appendChild(cancelBtn);
+  footer.appendChild(uploadBtn);
+
+  const dropzone = wrap.querySelector("#upload-dropzone-schedtbl");
+  const fileInput = wrap.querySelector("#upload-file-input-schedtbl");
+  const cropStage = wrap.querySelector("#crop-stage-schedtbl");
+  const cropCanvas = wrap.querySelector("#crop-canvas-schedtbl");
+  const zoomSlider = wrap.querySelector("#crop-zoom-slider-schedtbl");
+  const coverBtn = wrap.querySelector("#crop-cover-btn-schedtbl");
+  const containBtn = wrap.querySelector("#crop-contain-btn-schedtbl");
+  const centerBtn = wrap.querySelector("#crop-center-btn-schedtbl");
+  const sizeBadge = wrap.querySelector("#crop-size-badge-schedtbl");
+  const nameInput = wrap.querySelector("#upload-filename-input-schedtbl");
+  const extLabel = wrap.querySelector("#upload-ext-label-schedtbl");
+  const nameError = wrap.querySelector("#upload-name-error-schedtbl");
+
+  dropzone.onclick = () => fileInput.click();
+
+  let scale = 1;
+  let coverScale = 1;
+  let containScale = 1;
+  let centerX = targetW / 2;
+  let centerY = targetH / 2;
+
+  const checkUploadBtnState = () => {
+    const val = nameInput.value.trim();
+    const isValid = /^[a-zA-Z0-9_-]+$/.test(val);
+    uploadBtn.disabled = !selectedImg || !isValid || !isSizeValid;
+  };
+
+  const renderCanvas = () => {
+    if (!selectedImg) return;
+    const ctx = cropCanvas.getContext("2d");
+    ctx.clearRect(0, 0, targetW, targetH);
+
+    const drawW = selectedImg.naturalWidth * scale;
+    const drawH = selectedImg.naturalHeight * scale;
+    const drawX = centerX - drawW / 2;
+    const drawY = centerY - drawH / 2;
+
+    ctx.drawImage(selectedImg, drawX, drawY, drawW, drawH);
+  };
+
+  let sizeCalcTimer = null;
+  const scheduleSizeUpdate = (immediate = false) => {
+    if (sizeCalcTimer) clearTimeout(sizeCalcTimer);
+    const calculateSize = () => {
+      if (!selectedImg) return;
+      const ext = extLabel.textContent.toLowerCase();
+      let mimeType = "image/jpeg";
+      let quality = 0.88;
+      if (ext === ".png") {
+        mimeType = "image/png";
+        quality = undefined;
+      } else if (ext === ".webp") {
+        mimeType = "image/webp";
+        quality = 0.88;
+      }
+
+      cropCanvas.toBlob(
+        (blob) => {
+          if (!blob) return;
+          currentBlob = blob;
+          const sizeKB = (blob.size / 1024).toFixed(1);
+          const isOver = blob.size > maxSizeBytes;
+          if (isOver) {
+            sizeBadge.className = "crop-size-badge is-over";
+            sizeBadge.textContent = `${sizeKB} KB / ${maxKB} KB 超過`;
+            isSizeValid = false;
+          } else {
+            sizeBadge.className = "crop-size-badge is-ok";
+            sizeBadge.textContent = `${sizeKB} KB / ${maxKB} KB OK`;
+            isSizeValid = true;
+          }
+          checkUploadBtnState();
+        },
+        mimeType,
+        quality
+      );
+    };
+
+    if (immediate) calculateSize();
+    else sizeCalcTimer = setTimeout(calculateSize, 90);
+  };
+
+  let isDragging = false;
+  let startX = 0;
+  let startY = 0;
+  let startCenterX = 0;
+  let startCenterY = 0;
+
+  const onDragStart = (clientX, clientY) => {
+    if (!selectedImg) return;
+    isDragging = true;
+    startX = clientX;
+    startY = clientY;
+    startCenterX = centerX;
+    startCenterY = centerY;
+    cropCanvas.classList.add("is-dragging");
+  };
+
+  const onDragMove = (clientX, clientY) => {
+    if (!isDragging || !selectedImg) return;
+    const rect = cropCanvas.getBoundingClientRect();
+    const factorX = targetW / rect.width;
+    const factorY = targetH / rect.height;
+    centerX = startCenterX + (clientX - startX) * factorX;
+    centerY = startCenterY + (clientY - startY) * factorY;
+    renderCanvas();
+    scheduleSizeUpdate(false);
+  };
+
+  const onDragEnd = () => {
+    if (!isDragging) return;
+    isDragging = false;
+    cropCanvas.classList.remove("is-dragging");
+    scheduleSizeUpdate(true);
+  };
+
+  cropCanvas.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    onDragStart(e.clientX, e.clientY);
+  });
+  const handleWindowMouseMove = (e) => {
+    if (isDragging) onDragMove(e.clientX, e.clientY);
+  };
+  const handleWindowMouseUp = () => {
+    if (isDragging) onDragEnd();
+  };
+  window.addEventListener("mousemove", handleWindowMouseMove);
+  window.addEventListener("mouseup", handleWindowMouseUp);
+
+  cropCanvas.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length === 1) onDragStart(e.touches[0].clientX, e.touches[0].clientY);
+    },
+    { passive: false }
+  );
+  const handleWindowTouchMove = (e) => {
+    if (isDragging && e.touches.length === 1) onDragMove(e.touches[0].clientX, e.touches[0].clientY);
+  };
+  const handleWindowTouchEnd = () => {
+    if (isDragging) onDragEnd();
+  };
+  window.addEventListener("touchmove", handleWindowTouchMove, { passive: false });
+  window.addEventListener("touchend", handleWindowTouchEnd);
+
+  const cleanupListeners = () => {
+    window.removeEventListener("mousemove", handleWindowMouseMove);
+    window.removeEventListener("mouseup", handleWindowMouseUp);
+    window.removeEventListener("touchmove", handleWindowTouchMove);
+    window.removeEventListener("touchend", handleWindowTouchEnd);
+  };
+
+  cancelBtn.onclick = () => {
+    cleanupListeners();
+    openScheduleTableGenerator({ schedules, restoreState: savedState });
+  };
+
+  cropCanvas.addEventListener(
+    "wheel",
+    (e) => {
+      if (!selectedImg) return;
+      e.preventDefault();
+      const zoomFactor = e.deltaY < 0 ? 1.05 : 0.95;
+      const minS = parseFloat(zoomSlider.min);
+      const maxS = parseFloat(zoomSlider.max);
+      scale = Math.max(minS, Math.min(maxS, scale * zoomFactor));
+      zoomSlider.value = scale;
+      renderCanvas();
+      scheduleSizeUpdate(false);
+    },
+    { passive: false }
+  );
+
+  zoomSlider.oninput = (e) => {
+    scale = parseFloat(e.target.value);
+    renderCanvas();
+    scheduleSizeUpdate(false);
+  };
+
+  coverBtn.onclick = () => {
+    if (!selectedImg) return;
+    scale = coverScale;
+    centerX = targetW / 2;
+    centerY = targetH / 2;
+    zoomSlider.value = scale;
+    renderCanvas();
+    scheduleSizeUpdate(true);
+  };
+
+  containBtn.onclick = () => {
+    if (!selectedImg) return;
+    scale = containScale;
+    centerX = targetW / 2;
+    centerY = targetH / 2;
+    zoomSlider.value = scale;
+    renderCanvas();
+    scheduleSizeUpdate(true);
+  };
+
+  centerBtn.onclick = () => {
+    if (!selectedImg) return;
+    centerX = targetW / 2;
+    centerY = targetH / 2;
+    renderCanvas();
+    scheduleSizeUpdate(true);
+  };
+
+  fileInput.onchange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const ext = file.name.substring(file.name.lastIndexOf(".")).toLowerCase() || ".jpg";
+    extLabel.textContent = ext;
+
+    const baseName = file.name.substring(0, file.name.lastIndexOf(".")).replace(/[^a-zA-Z0-9_-]/g, "_");
+    if (!nameInput.value) {
+      nameInput.value = baseName || "schedule_image";
+    }
+
+    const reader = new FileReader();
+    reader.onload = (loadEvt) => {
+      const img = new Image();
+      img.onload = () => {
+        selectedImg = img;
+        cropCanvas.width = targetW;
+        cropCanvas.height = targetH;
+
+        coverScale = Math.max(targetW / img.naturalWidth, targetH / img.naturalHeight);
+        containScale = Math.min(targetW / img.naturalWidth, targetH / img.naturalHeight);
+        // デフォルトで表示フレームに隙間なくフィット (cover)
+        scale = coverScale;
+        centerX = targetW / 2;
+        centerY = targetH / 2;
+
+        zoomSlider.min = (containScale * 0.15).toFixed(4);
+        zoomSlider.max = Math.max(coverScale * 4, 3.5).toFixed(4);
+        zoomSlider.step = "0.002";
+        zoomSlider.value = scale;
+
+        renderCanvas();
+        scheduleSizeUpdate(true);
+
+        cropStage.style.display = "flex";
+        checkUploadBtnState();
+      };
+      img.src = loadEvt.target.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  nameInput.oninput = () => {
+    const val = nameInput.value.trim();
+    const isValid = /^[a-zA-Z0-9_-]+$/.test(val);
+    nameError.style.display = val && !isValid ? "block" : "none";
+    checkUploadBtnState();
+  };
+
+  uploadBtn.onclick = async () => {
+    const fileNameRaw = nameInput.value.trim();
+    if (!fileNameRaw || !/^[a-zA-Z0-9_-]+$/.test(fileNameRaw)) {
+      nameError.style.display = "block";
+      return;
+    }
+    if (!isSizeValid || !currentBlob) {
+      alert("容量が制限を超えています。縮小またはファイルサイズを調整してください。");
+      return;
+    }
+
+    const ext = extLabel.textContent;
+    const fullFileName = `${fileNameRaw}${ext}`;
+    const uploadPath = `${IMAGE_DIR}/${fullFileName}`;
+
+    uploadBtn.disabled = true;
+    uploadBtn.textContent = "アップロード中...";
+
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(currentBlob);
+      });
+      const base64Data = String(dataUrl).split(",")[1];
+
+      let patRecord = null;
+      try {
+        patRecord = await api.getTable("githubPAT", 1, true);
+      } catch (e) {}
+
+      const owner = patRecord?.github_repo_owner || "elisafoster";
+      const repo = patRecord?.github_repo_name || "elisafoster";
+      const pat = patRecord?.github_pat;
+
+      if (!pat) {
+        Toast.error("GitHub PATが未設定です。管理画面の『GitHub PAT』設定を確認してください。");
+        scheduleImageSet.add(fullFileName);
+        uploadedDataUrlMap.set(fullFileName, dataUrl);
+        imageCache.delete(dataUrl);
+        savedState.standingFile = fullFileName;
+        cleanupListeners();
+        openScheduleTableGenerator({ schedules, restoreState: savedState });
+        return;
+      }
+
+      const ghUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${uploadPath}`;
+
+      let sha = null;
+      try {
+        const checkRes = await fetch(ghUrl, {
+          headers: {
+            Authorization: `token ${pat}`,
+            Accept: "application/vnd.github.v3+json",
+          },
+        });
+        if (checkRes.ok) {
+          const fileInfo = await checkRes.json();
+          sha = fileInfo.sha;
+        }
+      } catch (e) {}
+
+      if (sha) {
+        alert(`同名のファイル (${fullFileName}) が既に ${IMAGE_DIR} に存在します。別のファイル名を指定してください。`);
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = "アップロード";
+        return;
+      }
+
+      const putRes = await fetch(ghUrl, {
+        method: "PUT",
+        headers: {
+          Authorization: `token ${pat}`,
+          "Content-Type": "application/json",
+          Accept: "application/vnd.github.v3+json",
+        },
+        body: JSON.stringify({
+          message: `Upload ${fullFileName} to ${IMAGE_DIR} via admin`,
+          content: base64Data,
+          branch: "main",
+        }),
+      });
+
+      if (!putRes.ok) {
+        const errData = await putRes.json().catch(() => ({}));
+        throw new Error(errData.message || `GitHub API エラー (${putRes.status})`);
+      }
+
+      Toast.success(`${fullFileName} をアップロードしました`);
+      scheduleImageSet.add(fullFileName);
+      // GitHub Pages 反映待ちの間も即座にプレビュー・PNG出力できるようDataURLをキャッシュ
+      uploadedDataUrlMap.set(fullFileName, dataUrl);
+      imageCache.delete(dataUrl);
+      savedState.standingFile = fullFileName;
+
+      cleanupListeners();
+      openScheduleTableGenerator({ schedules, restoreState: savedState });
+    } catch (err) {
+      console.error("[ScheduleTable Upload Error]:", err);
+      Toast.error(`アップロードに失敗しました: ${err.message}`);
+      uploadBtn.disabled = false;
+      uploadBtn.textContent = "アップロード";
+    }
+  };
+
+  Modal.open({
+    title: "スケジュール表 キャラクター画像のアップロード",
+    content: wrap,
+    footer,
+    isLarge: true,
+    onClose: () => cleanupListeners(),
+  });
+}
+
+/**
  * モーダルを開く
  * @param {Object} opts
  * @param {Array} opts.schedules - スケジュールレコード一覧
- * @param {Array} opts.visuals - 立ち絵 (visual) レコード一覧
+ * @param {Object} [opts.restoreState] - アップロード画面から戻った際の復元状態
  */
-export async function openScheduleTableGenerator({ schedules = [], visuals = [] } = {}) {
+export async function openScheduleTableGenerator({ schedules = [], restoreState = null } = {}) {
   // スケジュールを日付別に整理 (id昇順)
   const byDate = new Map();
   schedules.forEach((s) => {
@@ -338,21 +880,18 @@ export async function openScheduleTableGenerator({ schedules = [], visuals = [] 
   });
   byDate.forEach((list) => list.sort((a, b) => a.id - b.id));
 
-  // 立ち絵候補
-  const standingList = (Array.isArray(visuals) ? visuals : [])
-    .filter((v) => v && v.visual)
-    .sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0))
-    .map((v) => ({
-      id: String(v.id),
-      name: v.costumeName || `立ち絵 #${v.id}`,
-      url: api.resolveAssetUrl(String(v.visual), "visual/standing"),
-    }));
+  // assets/schedule/image 内の画像ファイル一覧を取得
+  const imageFiles = await fetchScheduleImageFiles();
+  const initialFile =
+    restoreState?.standingFile && imageFiles.includes(restoreState.standingFile)
+      ? restoreState.standingFile
+      : imageFiles[0] || DEFAULT_IMAGES[0];
 
   const state = {
-    monday: getMonday(new Date()),
+    monday: restoreState?.monday ? getMonday(new Date(restoreState.monday)) : getMonday(new Date()),
     rows: Array.from({ length: 7 }, () => ({ s1: null, s2: null })),
-    comment: "",
-    standingUrl: standingList[0]?.url || "assets/visual/standing/sample.png",
+    comment: restoreState?.comment ?? "",
+    standingFile: initialFile,
   };
 
   // ---- DOM ----
@@ -376,12 +915,17 @@ export async function openScheduleTableGenerator({ schedules = [], visuals = [] 
 
       <div class="admin-form-group">
         <label class="admin-form-label">コメント・補足 (右下の告知枠に表示)</label>
-        <textarea class="admin-form-input" id="schedtbl-comment" rows="3" placeholder="例: #ELISA配信 / 予定は変更になる場合があります"></textarea>
+        <textarea class="admin-form-input" id="schedtbl-comment" rows="3" placeholder="例: #ELISA配信 / 予定は変更になる場合があります">${esc(state.comment)}</textarea>
       </div>
 
       <div class="admin-form-group">
-        <label class="admin-form-label">キャラクター立ち絵</label>
-        <select class="admin-form-input" id="schedtbl-standing"></select>
+        <label class="admin-form-label">キャラクター立ち絵 <span style="color:#64748b;font-weight:400;font-size:0.78rem;">(${esc(IMAGE_DIR)})</span></label>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <select class="admin-form-input" id="schedtbl-standing" style="flex: 1; min-width: 0;"></select>
+          <button type="button" class="app-btn app-btn-secondary" id="schedtbl-upload-btn" style="white-space: nowrap; padding: 8px 14px; font-size: 0.85rem; flex-shrink: 0;">
+            📁 アップロード
+          </button>
+        </div>
       </div>
     </div>
 
@@ -418,19 +962,27 @@ export async function openScheduleTableGenerator({ schedules = [], visuals = [] 
   const rowsEl = $("#schedtbl-rows");
   const commentEl = $("#schedtbl-comment");
   const standingEl = $("#schedtbl-standing");
+  const uploadOpenBtn = $("#schedtbl-upload-btn");
   const canvas = $("#schedtbl-canvas");
 
-  // 立ち絵セレクト
-  if (standingList.length === 0) {
-    standingEl.innerHTML = `<option value="${esc(state.standingUrl)}">サンプル立ち絵</option>`;
-  } else {
-    standingEl.innerHTML = standingList
-      .map((s) => `<option value="${esc(s.url)}">${esc(s.name)} (ID: ${esc(s.id)})</option>`)
-      .join("");
-  }
+  // 立ち絵セレクト (assets/schedule/image)
+  standingEl.innerHTML = imageFiles
+    .map((fn) => `<option value="${esc(fn)}" ${fn === state.standingFile ? "selected" : ""}>${esc(fn)}</option>`)
+    .join("");
   standingEl.onchange = () => {
-    state.standingUrl = standingEl.value;
+    state.standingFile = standingEl.value;
     schedulePreview();
+  };
+
+  // アップロードボタン押下
+  uploadOpenBtn.onclick = () => {
+    const savedState = {
+      monday: new Date(state.monday),
+      rowIds: state.rows.map((r) => ({ s1: r.s1?.id ?? "", s2: r.s2?.id ?? "" })),
+      comment: state.comment,
+      standingFile: state.standingFile,
+    };
+    openScheduleTableImageUploadModal({ schedules, savedState });
   };
 
   // プレビュー更新 (rAF で間引き)
@@ -450,7 +1002,9 @@ export async function openScheduleTableGenerator({ schedules = [], visuals = [] 
 
   const optionLabel = (s) => `${s.title}${s.time ? ` (${String(s.time).slice(0, 5)})` : ""}${s.active ? "" : " [非公開]"}`;
 
-  // 週に応じて行UIを再構築 (対象日の上位2件を自動初期選択)
+  let pendingRowIds = restoreState?.rowIds || null;
+
+  // 週に応じて行UIを再構築 (対象日の上位2件を自動初期選択、または復元)
   const buildRows = () => {
     const end = addDays(state.monday, 6);
     weekLabel.textContent = `${fmtYmd(state.monday)} ~ ${fmtYmd(end)}`;
@@ -461,12 +1015,22 @@ export async function openScheduleTableGenerator({ schedules = [], visuals = [] 
       const day = addDays(state.monday, i);
       const ymd = fmtYmd(day);
       const list = byDate.get(ymd) || [];
+
+      let pick1 = list[0] || null;
+      let pick2 = list[1] || null;
+      if (pendingRowIds && pendingRowIds[i]) {
+        const r1 = pendingRowIds[i].s1;
+        const r2 = pendingRowIds[i].s2;
+        pick1 = r1 === "" ? null : list.find((s) => String(s.id) === String(r1)) || null;
+        pick2 = r2 === "" ? null : list.find((s) => String(s.id) === String(r2)) || null;
+      }
+
       const optsHtml = (selId) =>
         `<option value="">未設定 / なし</option>` +
         list.map((s) => `<option value="${s.id}" ${String(selId) === String(s.id) ? "selected" : ""}>${esc(optionLabel(s))}</option>`).join("");
 
-      state.rows[i].s1 = list[0] || null;
-      state.rows[i].s2 = list[1] || null;
+      state.rows[i].s1 = pick1;
+      state.rows[i].s2 = pick2;
 
       const row = document.createElement("div");
       row.className = "admin-schedtbl-row";
@@ -476,8 +1040,8 @@ export async function openScheduleTableGenerator({ schedules = [], visuals = [] 
           <span class="admin-schedtbl-day-date">${pad2(day.getMonth() + 1)}-${pad2(day.getDate())}</span>
         </div>
         <div class="admin-schedtbl-selects">
-          <select class="admin-form-input" data-slot="s1" aria-label="${DAY_LABELS[i]}曜 スケジュール1">${optsHtml(list[0]?.id)}</select>
-          <select class="admin-form-input" data-slot="s2" aria-label="${DAY_LABELS[i]}曜 スケジュール2">${optsHtml(list[1]?.id)}</select>
+          <select class="admin-form-input" data-slot="s1" aria-label="${DAY_LABELS[i]}曜 スケジュール1">${optsHtml(pick1?.id)}</select>
+          <select class="admin-form-input" data-slot="s2" aria-label="${DAY_LABELS[i]}曜 スケジュール2">${optsHtml(pick2?.id)}</select>
         </div>
       `;
       row.querySelectorAll("select").forEach((sel) => {
@@ -489,6 +1053,7 @@ export async function openScheduleTableGenerator({ schedules = [], visuals = [] 
       });
       rowsEl.appendChild(row);
     }
+    pendingRowIds = null;
     schedulePreview();
   };
 
@@ -538,9 +1103,7 @@ export async function openScheduleTableGenerator({ schedules = [], visuals = [] 
       Toast.success("スケジュール表画像をダウンロードしました");
     } catch (e) {
       console.error("[ScheduleTable] download error:", e);
-      Toast.error(
-        "ダウンロードに失敗しました。外部URLの立ち絵はブラウザの制限で保存できない場合があります。立ち絵をライブラリの画像に変更してお試しください。"
-      );
+      Toast.error("ダウンロードに失敗しました。画像の読み込み状態を確認してお試しください。");
     } finally {
       dlBtn.disabled = false;
     }

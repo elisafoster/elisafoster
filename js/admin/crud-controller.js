@@ -5,7 +5,7 @@
 
 import { api } from "../common/api-client.js";
 import { Modal } from "../common/modal.js";
-import { openScheduleTableGenerator } from "./schedule-table-generator.js?v=20261129_schedule_text_align";
+import { openScheduleTableGenerator } from "./schedule-table-generator.js?v=20261129_schedule_image_fit";
 import { Toast } from "../common/toast.js?v=20261025_single_toast";
 import { RichTextEditor } from "./richtext-editor.js";
 import { escapeHtml } from "../common/utils.js";
@@ -4654,16 +4654,8 @@ export class CrudController {
     tableGenBtn.onclick = async () => {
       tableGenBtn.disabled = true;
       try {
-        let visuals = [];
-        try {
-          const vRes = await api.getTable("visual");
-          visuals = Array.isArray(vRes) ? vRes : (vRes ? [vRes] : []);
-        } catch (e) {
-          visuals = [];
-        }
         await openScheduleTableGenerator({
           schedules: this.scheduleState.currentRecords || [],
-          visuals,
         });
       } catch (err) {
         console.error("[Schedule Table Generator Error]:", err);
@@ -16964,6 +16956,12 @@ export class CrudController {
             label: "スケジュール画像",
             description: "スケジュール表や配信告知画像",
             defaultFiles: ["schedulesample.png"],
+          },
+          {
+            path: "assets/schedule/image",
+            label: "スケジュール表 キャラクター画像",
+            description: "スケジュール表の右側フレームに表示するキャラクター画像",
+            defaultFiles: ["schedule_image1.jpg"],
           },
           {
             path: "assets/shop",
