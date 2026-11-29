@@ -122,9 +122,9 @@ function fitText(ctx, text, maxW, startSize, weight = "800") {
 
 /** 時間チップ (角丸の青いラベル) を描画。左上座標を指定 */
 function drawTimeChip(ctx, text, x, y) {
-  const h = 32;
-  ctx.font = `800 22px ${FONT_FAMILY}`;
-  const w = ctx.measureText(text).width + 28;
+  const h = 29;
+  ctx.font = `800 20px ${FONT_FAMILY}`;
+  const w = ctx.measureText(text).width + 26;
   const r = h / 2;
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -143,7 +143,7 @@ function drawTimeChip(ctx, text, x, y) {
   ctx.stroke();
   ctx.textAlign = "center";
   ctx.fillStyle = "#ffffff";
-  ctx.fillText(text, x + w / 2, y + h / 2 + 8);
+  ctx.fillText(text, x + w / 2, y + h / 2 + 7);
 }
 
 function drawOutlinedText(ctx, text, x, y, { fill = "#1e293b", stroke = null, lineWidth = 0 } = {}) {
@@ -236,18 +236,21 @@ export async function renderTable(canvas, state) {
 
     // 4〜6 は全行の枠を描いた後にまとめて描画する (丸枠が前の行の枠・バッジに隠れないように)
 
-    // 6-b. スケジュール文字 (時間はチップ表示で枠の左上 / タイトルはその下)
-    const fcy = rowY + ROW_H / 2; // 枠の縦中心
+    // 6-b. スケジュール文字 (時間はチップ表示で枠の左上 / タイトルはその下、large・small共通フォントサイズ)
+    const BASE_TITLE_SIZE = 42;
+    const chipY = rowY + 8;
+    const titleYWithTime = rowY + 80;
+    const innerCenterY = rowY + 54;
     if (picks.length === 1) {
       const s = picks[0];
       const time = formatTime(s.time);
       const areaX = ROW_X + 100;
       const areaW = ROW_W - 100 - 150;
       ctx.textAlign = "left";
-      const titleSize = fitText(ctx, s.title, areaW, time ? 44 : 48);
+      const titleSize = fitText(ctx, s.title, areaW, BASE_TITLE_SIZE);
       ctx.font = `800 ${titleSize}px ${FONT_FAMILY}`;
-      drawOutlinedText(ctx, s.title, areaX, time ? rowY + 90 : fcy + titleSize * 0.36, { fill: "#1e293b" });
-      if (time) drawTimeChip(ctx, time, ROW_X + 40, rowY + 10);
+      drawOutlinedText(ctx, s.title, areaX, time ? titleYWithTime : innerCenterY + titleSize * 0.34, { fill: "#1e293b" });
+      if (time) drawTimeChip(ctx, time, ROW_X + 40, chipY);
     } else if (picks.length === 2) {
       picks.forEach((s, k) => {
         const fx = k === 0 ? ROW_X : ROW_X + ROW_W - smallW;
@@ -255,10 +258,10 @@ export async function renderTable(canvas, state) {
         const areaW = smallW - (k === 0 ? 100 : 60) - 90;
         const time = formatTime(s.time);
         ctx.textAlign = "left";
-        const titleSize = fitText(ctx, s.title, areaW, 36);
+        const titleSize = fitText(ctx, s.title, areaW, BASE_TITLE_SIZE);
         ctx.font = `800 ${titleSize}px ${FONT_FAMILY}`;
-        drawOutlinedText(ctx, s.title, areaX, time ? rowY + 92 : fcy + titleSize * 0.36, { fill: "#1e293b" });
-        if (time) drawTimeChip(ctx, time, fx + (k === 0 ? 40 : 32), rowY + 10);
+        drawOutlinedText(ctx, s.title, areaX, time ? titleYWithTime : innerCenterY + titleSize * 0.34, { fill: "#1e293b" });
+        if (time) drawTimeChip(ctx, time, fx + (k === 0 ? 40 : 32), chipY);
       });
     }
   }
