@@ -42,10 +42,10 @@ const DATE_W = 112; // 日にち丸枠 (枠の左上にはみ出して配置)
 const DATE_H = 110;
 const DATE_X = 13;
 const DATE_DY = -22; // 丸枠の上端 = 行上端 + DATE_DY
-const DAY_ICON_W = 56; // 曜日バッジ (丸枠の右下)
-const DAY_ICON_H = 54;
-const DAY_ICON_X = 100;
-const DAY_ICON_DY = 50;
+const DAY_ICON_W = 70; // 曜日バッジ (丸枠の右下)
+const DAY_ICON_H = 67;
+const DAY_ICON_X = 96;
+const DAY_ICON_DY = 45;
 const COMMENT_RECT = { x: 1178, y: 892, w: 731, h: 180 };
 const STANDING_BOX = { cx: 1543, bottom: 858, h: 820 };
 
@@ -118,6 +118,32 @@ function fitText(ctx, text, maxW, startSize, weight = "800") {
     size -= 1;
   }
   return size;
+}
+
+/** 時間チップ (角丸の青いラベル) を描画。左上座標を指定 */
+function drawTimeChip(ctx, text, x, y) {
+  const h = 32;
+  ctx.font = `800 22px ${FONT_FAMILY}`;
+  const w = ctx.measureText(text).width + 28;
+  const r = h / 2;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.arc(x + w - r, y + r, r, -Math.PI / 2, Math.PI / 2);
+  ctx.lineTo(x + r, y + h);
+  ctx.arc(x + r, y + r, r, Math.PI / 2, (Math.PI * 3) / 2);
+  ctx.closePath();
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, "#4b9be0");
+  g.addColorStop(1, "#2563a8");
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(text, x + w / 2, y + h / 2 + 8);
 }
 
 function drawOutlinedText(ctx, text, x, y, { fill = "#1e293b", stroke = null, lineWidth = 0 } = {}) {
@@ -210,38 +236,29 @@ export async function renderTable(canvas, state) {
 
     // 4〜6 は全行の枠を描いた後にまとめて描画する (丸枠が前の行の枠・バッジに隠れないように)
 
-    // 6-b. スケジュール文字
+    // 6-b. スケジュール文字 (時間はチップ表示で枠の左上 / タイトルはその下)
     const fcy = rowY + ROW_H / 2; // 枠の縦中心
     if (picks.length === 1) {
       const s = picks[0];
       const time = formatTime(s.time);
-      const areaX = ROW_X + 110;
-      const areaW = ROW_W - 110 - 150;
+      const areaX = ROW_X + 100;
+      const areaW = ROW_W - 100 - 150;
       ctx.textAlign = "left";
-      let cursor = areaX;
-      if (time) {
-        ctx.font = `800 34px ${FONT_FAMILY}`;
-        const tw = ctx.measureText(time).width;
-        drawOutlinedText(ctx, time, cursor, fcy + 12, { fill: "#2b6cb0" });
-        cursor += tw + 24;
-      }
-      const titleSize = fitText(ctx, s.title, areaW - (cursor - areaX), 46);
+      const titleSize = fitText(ctx, s.title, areaW, time ? 44 : 48);
       ctx.font = `800 ${titleSize}px ${FONT_FAMILY}`;
-      drawOutlinedText(ctx, s.title, cursor, fcy + titleSize * 0.36, { fill: "#1e293b" });
+      drawOutlinedText(ctx, s.title, areaX, time ? rowY + 90 : fcy + titleSize * 0.36, { fill: "#1e293b" });
+      if (time) drawTimeChip(ctx, time, ROW_X + 40, rowY + 10);
     } else if (picks.length === 2) {
       picks.forEach((s, k) => {
         const fx = k === 0 ? ROW_X : ROW_X + ROW_W - smallW;
-        const areaX = fx + (k === 0 ? 110 : 70);
-        const areaW = smallW - (k === 0 ? 110 : 70) - 90;
+        const areaX = fx + (k === 0 ? 100 : 60);
+        const areaW = smallW - (k === 0 ? 100 : 60) - 90;
         const time = formatTime(s.time);
         ctx.textAlign = "left";
-        if (time) {
-          ctx.font = `800 26px ${FONT_FAMILY}`;
-          drawOutlinedText(ctx, time, areaX, rowY + 44, { fill: "#2b6cb0" });
-        }
         const titleSize = fitText(ctx, s.title, areaW, 36);
         ctx.font = `800 ${titleSize}px ${FONT_FAMILY}`;
-        drawOutlinedText(ctx, s.title, areaX, rowY + (time ? 88 : 68), { fill: "#1e293b" });
+        drawOutlinedText(ctx, s.title, areaX, time ? rowY + 92 : fcy + titleSize * 0.36, { fill: "#1e293b" });
+        if (time) drawTimeChip(ctx, time, fx + (k === 0 ? 40 : 32), rowY + 10);
       });
     }
   }
@@ -253,12 +270,12 @@ export async function renderTable(canvas, state) {
     const cx = DATE_X + DATE_W / 2;
     const cy = dateTop + DATE_H / 2;
     if (dateImg) ctx.drawImage(dateImg, DATE_X, dateTop, DATE_W, DATE_H);
-    ctx.font = `900 22px ${FONT_FAMILY}`;
+    ctx.font = `900 21px ${FONT_FAMILY}`;
     const dateStyle = { fill: "#6b4a1e", stroke: "#fff8e6", lineWidth: 3 };
     ctx.textAlign = "right";
-    drawOutlinedText(ctx, String(day.getMonth() + 1), cx - 4, cy + 18, dateStyle);
+    drawOutlinedText(ctx, String(day.getMonth() + 1), cx - 7, cy + 12, dateStyle);
     ctx.textAlign = "left";
-    drawOutlinedText(ctx, String(day.getDate()), cx + 5, cy + 27, dateStyle);
+    drawOutlinedText(ctx, String(day.getDate()), cx + 5, cy + 28, dateStyle);
   }
 
   // 5. 曜日画像 (丸枠の右下 / 日にち画像より手前)

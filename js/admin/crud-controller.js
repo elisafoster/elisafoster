@@ -5,7 +5,7 @@
 
 import { api } from "../common/api-client.js";
 import { Modal } from "../common/modal.js";
-import { openScheduleTableGenerator } from "./schedule-table-generator.js?v=20261129_schedule_layout";
+import { openScheduleTableGenerator } from "./schedule-table-generator.js?v=20261129_schedule_chip";
 import { Toast } from "../common/toast.js?v=20261025_single_toast";
 import { RichTextEditor } from "./richtext-editor.js";
 import { escapeHtml } from "../common/utils.js";
