@@ -1106,7 +1106,7 @@ export async function openScheduleTableGenerator({ schedules = [], restoreState 
   buildRows();
 }
 
-const X_POST_DEFAULT_TEXT = "～今週のスケジュール～\nhttps://elisafoster.pages.dev/";
+const X_POST_DEFAULT_TEXT = "～今週のスケジュール～\n▼詳細はWebサイトで確認できます\nhttps://elisafoster.pages.dev/";
 
 function saveCanvasAsPngSync(targetCanvas, mondayDate) {
   const dataUrl = targetCanvas.toDataURL("image/png");
