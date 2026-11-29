@@ -956,7 +956,7 @@ export async function openScheduleTableGenerator({ schedules = [], restoreState 
   const dlBtn = document.createElement("button");
   dlBtn.type = "button";
   dlBtn.className = "app-btn app-btn-primary";
-  dlBtn.textContent = "📥 画像をダウンロード（PNG）";
+  dlBtn.textContent = "スケジュール表作成";
   footer.appendChild(closeBtn);
   footer.appendChild(dlBtn);
 

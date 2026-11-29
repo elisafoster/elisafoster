@@ -4,7 +4,7 @@
  * ※ /api/ に対するリクエストはキャッシュせず常にネットワークへ直接通信
  */
 
-const CACHE_NAME = "elisa-pwa-v18";
+const CACHE_NAME = "elisa-pwa-v19";
 
 // 初期インストール時にプリキャッシュする基本静的ファイル
 const PRECACHE_ASSETS = [
