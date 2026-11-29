@@ -267,17 +267,22 @@ export async function renderTable(canvas, state) {
     ...DAY_FILES.map((f) => loadImage(`${TABLE_DIR}/${f}.png`)),
   ]);
 
-  // 1. 立ち絵 (最背面 / 表示フレームの透過窓にフィットするようクリップ＋カバー描画)
+  // 1. 立ち絵 (最背面 / 表示フレームの透過窓にフィットするようクリップ＋位置・ズーム調整反映)
   if (standing) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(STANDING_FRAME.x, STANDING_FRAME.y, STANDING_FRAME.w, STANDING_FRAME.h);
     ctx.clip();
-    const scale = Math.max(STANDING_FRAME.w / standing.width, STANDING_FRAME.h / standing.height);
+    const baseScale = Math.max(STANDING_FRAME.w / standing.width, STANDING_FRAME.h / standing.height);
+    const tf = state.standingTransform || {};
+    const zoom = typeof tf.zoom === "number" && tf.zoom > 0 ? tf.zoom : 1;
+    const offsetX = typeof tf.offsetX === "number" ? tf.offsetX : 0;
+    const offsetY = typeof tf.offsetY === "number" ? tf.offsetY : 0;
+    const scale = baseScale * zoom;
     const drawW = standing.width * scale;
     const drawH = standing.height * scale;
-    const drawX = STANDING_FRAME.x + (STANDING_FRAME.w - drawW) / 2;
-    const drawY = STANDING_FRAME.y + (STANDING_FRAME.h - drawH) / 2;
+    const drawX = STANDING_FRAME.x + (STANDING_FRAME.w - drawW) / 2 + offsetX;
+    const drawY = STANDING_FRAME.y + (STANDING_FRAME.h - drawH) / 2 + offsetY;
     ctx.drawImage(standing, drawX, drawY, drawW, drawH);
     ctx.restore();
   }
@@ -892,6 +897,9 @@ export async function openScheduleTableGenerator({ schedules = [], restoreState 
     rows: Array.from({ length: 7 }, () => ({ s1: null, s2: null })),
     comment: restoreState?.comment ?? "",
     standingFile: initialFile,
+    standingTransform: restoreState?.standingTransform
+      ? { ...restoreState.standingTransform }
+      : { offsetX: 0, offsetY: 0, zoom: 1 },
   };
 
   // ---- DOM ----
@@ -971,6 +979,7 @@ export async function openScheduleTableGenerator({ schedules = [], restoreState 
     .join("");
   standingEl.onchange = () => {
     state.standingFile = standingEl.value;
+    state.standingTransform = { offsetX: 0, offsetY: 0, zoom: 1 };
     schedulePreview();
   };
 
@@ -981,6 +990,7 @@ export async function openScheduleTableGenerator({ schedules = [], restoreState 
       rowIds: state.rows.map((r) => ({ s1: r.s1?.id ?? "", s2: r.s2?.id ?? "" })),
       comment: state.comment,
       standingFile: state.standingFile,
+      standingTransform: { ...state.standingTransform },
     };
     openScheduleTableImageUploadModal({ schedules, savedState });
   };
@@ -1086,28 +1096,303 @@ export async function openScheduleTableGenerator({ schedules = [], restoreState 
     schedulePreview();
   };
 
-  dlBtn.onclick = async () => {
-    dlBtn.disabled = true;
-    try {
-      await renderTable(canvas, state);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-      if (!blob) throw new Error("画像の生成に失敗しました");
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `schedule_${fmtYmd(state.monday).replace(/-/g, "")}-${fmtYmd(addDays(state.monday, 6)).replace(/-/g, "")}.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-      Toast.success("スケジュール表画像をダウンロードしました");
-    } catch (e) {
-      console.error("[ScheduleTable] download error:", e);
-      Toast.error("ダウンロードに失敗しました。画像の読み込み状態を確認してお試しください。");
-    } finally {
-      dlBtn.disabled = false;
-    }
+  dlBtn.onclick = () => {
+    openStandingPositionAdjustModal({
+      state,
+      onUpdateMainPreview: () => schedulePreview(),
+    });
   };
 
   buildRows();
+}
+
+const X_POST_DEFAULT_TEXT = "～今週のスケジュール～\nhttps://elisafoster.pages.dev/";
+
+function saveCanvasAsPngSync(targetCanvas, mondayDate) {
+  const dataUrl = targetCanvas.toDataURL("image/png");
+  const binStr = atob(dataUrl.split(",")[1]);
+  const len = binStr.length;
+  const arr = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    arr[i] = binStr.charCodeAt(i);
+  }
+  const blob = new Blob([arr], { type: "image/png" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `schedule_${fmtYmd(mondayDate).replace(/-/g, "")}-${fmtYmd(addDays(mondayDate, 6)).replace(/-/g, "")}.png`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2500);
+}
+
+/**
+ * 画像ダウンロードボタンタップ後に表示する「キャラクター立ち絵の表示位置調整」ダイアログ
+ * ボタン: 「キャンセル」「画像保存」「Xに投稿」
+ */
+async function openStandingPositionAdjustModal({ state, onUpdateMainPreview }) {
+  const prevTransform = {
+    offsetX: state.standingTransform?.offsetX ?? 0,
+    offsetY: state.standingTransform?.offsetY ?? 0,
+    zoom: state.standingTransform?.zoom ?? 1,
+  };
+
+  const standingSrc = resolveScheduleImageUrl(state.standingFile || state.standingUrl);
+  const standingImg = await loadImage(standingSrc);
+  let containZoom = 1;
+  if (standingImg && standingImg.width > 0 && standingImg.height > 0) {
+    const coverScale = Math.max(STANDING_FRAME.w / standingImg.width, STANDING_FRAME.h / standingImg.height);
+    const containScale = Math.min(STANDING_FRAME.w / standingImg.width, STANDING_FRAME.h / standingImg.height);
+    containZoom = containScale / coverScale;
+  }
+
+  const backdrop = document.createElement("div");
+  backdrop.className = "app-modal-backdrop";
+  backdrop.style.zIndex = "2200";
+
+  const container = document.createElement("div");
+  container.className = "app-modal-container app-modal-container-lg";
+  container.style.maxWidth = "960px";
+
+  const header = document.createElement("div");
+  header.className = "app-modal-header";
+  header.innerHTML = `
+    <h3 class="app-modal-title">キャラクター立ち絵の表示位置調整</h3>
+    <button type="button" class="app-modal-close-btn" aria-label="閉じる">&times;</button>
+  `;
+
+  const body = document.createElement("div");
+  body.className = "app-modal-body";
+  body.innerHTML = `
+    <div style="display: flex; flex-direction: column; gap: 14px;">
+      <div class="crop-header" style="border-radius: 8px;">
+        <div class="crop-header-title">
+          <span>✥</span>
+          <span>立ち絵の位置・サイズ調整</span>
+        </div>
+        <div class="crop-header-hint">プレビュー上をドラッグして立ち絵の位置を移動 / スライダーで拡大縮小</div>
+      </div>
+
+      <div class="admin-schedtbl-canvas-box" style="position: relative; user-select: none;">
+        <canvas id="schedtbl-adjust-canvas" width="${CANVAS_W}" height="${CANVAS_H}" style="cursor: grab; touch-action: none;"></canvas>
+      </div>
+
+      <div class="crop-controls" style="border-radius: 8px;">
+        <div class="crop-zoom-label">
+          <span>🔍</span> <span>ズーム:</span>
+        </div>
+        <input type="range" id="schedtbl-adjust-zoom" class="crop-zoom-slider" min="0.2" max="3" step="0.01" value="${prevTransform.zoom}" />
+        <button type="button" id="schedtbl-adjust-cover" class="crop-btn">枠にフィット</button>
+        <button type="button" id="schedtbl-adjust-contain" class="crop-btn">全体表示</button>
+        <button type="button" id="schedtbl-adjust-center" class="crop-btn">中央揃え</button>
+      </div>
+    </div>
+  `;
+
+  const footer = document.createElement("div");
+  footer.className = "app-modal-footer";
+  footer.style.cssText = "display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap;";
+
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "app-btn app-btn-secondary";
+  cancelBtn.textContent = "キャンセル";
+
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "app-btn app-btn-primary";
+  saveBtn.textContent = "画像保存";
+
+  const xPostBtn = document.createElement("button");
+  xPostBtn.type = "button";
+  xPostBtn.className = "app-btn";
+  xPostBtn.style.cssText =
+    "background: #0f172a; color: #f8fafc; border: 1px solid #38bdf8; font-weight: 700; padding: 10px 18px; border-radius: var(--radius-md); cursor: pointer;";
+  xPostBtn.textContent = "Xに投稿";
+
+  footer.appendChild(cancelBtn);
+  footer.appendChild(saveBtn);
+  footer.appendChild(xPostBtn);
+
+  container.appendChild(header);
+  container.appendChild(body);
+  container.appendChild(footer);
+  backdrop.appendChild(container);
+  document.body.appendChild(backdrop);
+
+  requestAnimationFrame(() => backdrop.classList.add("is-open"));
+
+  const adjCanvas = body.querySelector("#schedtbl-adjust-canvas");
+  const zoomSlider = body.querySelector("#schedtbl-adjust-zoom");
+  const coverBtn = body.querySelector("#schedtbl-adjust-cover");
+  const containBtn = body.querySelector("#schedtbl-adjust-contain");
+  const centerBtn = body.querySelector("#schedtbl-adjust-center");
+  const closeXBtn = header.querySelector(".app-modal-close-btn");
+
+  let rafId = 0;
+  const requestDraw = () => {
+    cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(async () => {
+      await renderTable(adjCanvas, state);
+      if (onUpdateMainPreview) onUpdateMainPreview();
+    });
+  };
+
+  await renderTable(adjCanvas, state);
+
+  // ドラッグ移動制御
+  let isDragging = false;
+  let startClientX = 0;
+  let startClientY = 0;
+  let startOffsetX = 0;
+  let startOffsetY = 0;
+
+  const onDragStart = (clientX, clientY) => {
+    isDragging = true;
+    startClientX = clientX;
+    startClientY = clientY;
+    startOffsetX = state.standingTransform.offsetX || 0;
+    startOffsetY = state.standingTransform.offsetY || 0;
+    adjCanvas.style.cursor = "grabbing";
+  };
+
+  const onDragMove = (clientX, clientY) => {
+    if (!isDragging) return;
+    const rect = adjCanvas.getBoundingClientRect();
+    const factorX = CANVAS_W / (rect.width || CANVAS_W);
+    const factorY = CANVAS_H / (rect.height || CANVAS_H);
+    state.standingTransform.offsetX = startOffsetX + (clientX - startClientX) * factorX;
+    state.standingTransform.offsetY = startOffsetY + (clientY - startClientY) * factorY;
+    requestDraw();
+  };
+
+  const onDragEnd = () => {
+    if (!isDragging) return;
+    isDragging = false;
+    adjCanvas.style.cursor = "grab";
+  };
+
+  adjCanvas.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    onDragStart(e.clientX, e.clientY);
+  });
+  const handleMouseMove = (e) => {
+    if (isDragging) onDragMove(e.clientX, e.clientY);
+  };
+  const handleMouseUp = () => {
+    if (isDragging) onDragEnd();
+  };
+  window.addEventListener("mousemove", handleMouseMove);
+  window.addEventListener("mouseup", handleMouseUp);
+
+  adjCanvas.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length === 1) {
+        e.preventDefault();
+        onDragStart(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    },
+    { passive: false }
+  );
+  const handleTouchMove = (e) => {
+    if (isDragging && e.touches.length === 1) {
+      e.preventDefault();
+      onDragMove(e.touches[0].clientX, e.touches[0].clientY);
+    }
+  };
+  const handleTouchEnd = () => {
+    if (isDragging) onDragEnd();
+  };
+  window.addEventListener("touchmove", handleTouchMove, { passive: false });
+  window.addEventListener("touchend", handleTouchEnd);
+
+  adjCanvas.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.05 : 0.95;
+      const minZ = parseFloat(zoomSlider.min);
+      const maxZ = parseFloat(zoomSlider.max);
+      const nextZoom = Math.max(minZ, Math.min(maxZ, (state.standingTransform.zoom || 1) * factor));
+      state.standingTransform.zoom = nextZoom;
+      zoomSlider.value = String(nextZoom);
+      requestDraw();
+    },
+    { passive: false }
+  );
+
+  zoomSlider.oninput = () => {
+    state.standingTransform.zoom = parseFloat(zoomSlider.value) || 1;
+    requestDraw();
+  };
+
+  coverBtn.onclick = () => {
+    state.standingTransform = { offsetX: 0, offsetY: 0, zoom: 1 };
+    zoomSlider.value = "1";
+    requestDraw();
+  };
+
+  containBtn.onclick = () => {
+    state.standingTransform = { offsetX: 0, offsetY: 0, zoom: containZoom };
+    zoomSlider.value = String(containZoom);
+    requestDraw();
+  };
+
+  centerBtn.onclick = () => {
+    state.standingTransform.offsetX = 0;
+    state.standingTransform.offsetY = 0;
+    requestDraw();
+  };
+
+  const closeDialog = () => {
+    cancelAnimationFrame(rafId);
+    window.removeEventListener("mousemove", handleMouseMove);
+    window.removeEventListener("mouseup", handleMouseUp);
+    window.removeEventListener("touchmove", handleTouchMove);
+    window.removeEventListener("touchend", handleTouchEnd);
+    backdrop.remove();
+  };
+
+  const handleCancel = () => {
+    state.standingTransform = { ...prevTransform };
+    if (onUpdateMainPreview) onUpdateMainPreview();
+    closeDialog();
+  };
+
+  cancelBtn.onclick = handleCancel;
+  closeXBtn.onclick = handleCancel;
+  backdrop.onclick = (e) => {
+    if (e.target === backdrop) handleCancel();
+  };
+
+  // 画像保存ボタン
+  saveBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    try {
+      await renderTable(adjCanvas, state);
+      saveCanvasAsPngSync(adjCanvas, state.monday);
+      Toast.success("スケジュール表画像を保存しました");
+      closeDialog();
+    } catch (e) {
+      console.error("[ScheduleTable] save error:", e);
+      Toast.error("画像の保存に失敗しました。");
+      saveBtn.disabled = false;
+    }
+  };
+
+  // Xに投稿ボタン (画像保存を行ったうえでXのポスト画面を開く)
+  xPostBtn.onclick = () => {
+    try {
+      saveCanvasAsPngSync(adjCanvas, state.monday);
+      const intentUrl = `https://x.com/intent/post?text=${encodeURIComponent(X_POST_DEFAULT_TEXT)}`;
+      window.open(intentUrl, "_blank", "noopener,noreferrer");
+      Toast.success("スケジュール表画像を保存し、Xの投稿画面を開きました");
+      closeDialog();
+    } catch (e) {
+      console.error("[ScheduleTable] X post error:", e);
+      Toast.error("画像の保存またはX投稿画面の起動に失敗しました。");
+    }
+  };
 }
