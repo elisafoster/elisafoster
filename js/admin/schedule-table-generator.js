@@ -31,18 +31,23 @@ const IMG_PATHS = {
 };
 
 // ---- レイアウト定数 (1920x1080 基準) ----
-const ROW_X = 185; // スケジュール枠の左端
-const ROW_W = 960; // スケジュール枠の幅
-const ROW_Y0 = 210; // 1行目の上端
-const ROW_PITCH = 114; // 行ピッチ
-const ROW_H = 101; // 枠の高さ (1557x164 を 960 幅に縮小)
-const DATE_W = 112;
+// 添付レイアウト画像 (1024x576) を 1920x1080 に換算した値
+const ROW_X = 108; // スケジュール枠の左端
+const ROW_W = 1052; // スケジュール枠の幅 (1557x164 を縮小)
+const ROW_Y0 = 202; // 1行目の上端
+const ROW_PITCH = 120; // 行ピッチ
+const ROW_H = 111; // 枠の高さ
+const SMALL_GAP = 12; // 2枠の間隔
+const DATE_W = 112; // 日にち丸枠 (枠の左上にはみ出して配置)
 const DATE_H = 110;
-const DATE_X = 52;
-const DAY_ICON_W = 56;
+const DATE_X = 13;
+const DATE_DY = -22; // 丸枠の上端 = 行上端 + DATE_DY
+const DAY_ICON_W = 56; // 曜日バッジ (丸枠の右下)
 const DAY_ICON_H = 54;
-const COMMENT_RECT = { x: 1235, y: 690, w: 605, h: 149 };
-const STANDING_BOX = { cx: 1540, bottom: 858, h: 820 };
+const DAY_ICON_X = 100;
+const DAY_ICON_DY = 50;
+const COMMENT_RECT = { x: 1178, y: 892, w: 731, h: 180 };
+const STANDING_BOX = { cx: 1543, bottom: 858, h: 820 };
 
 const FONT_FAMILY = '"Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif';
 
@@ -151,7 +156,7 @@ function wrapLines(ctx, text, maxW) {
 /**
  * 画像を描画
  */
-async function renderTable(canvas, state) {
+export async function renderTable(canvas, state) {
   const ctx = canvas.getContext("2d");
   canvas.width = CANVAS_W;
   canvas.height = CANVAS_H;
@@ -192,67 +197,74 @@ async function renderTable(canvas, state) {
     const picks = [state.rows[i].s1, state.rows[i].s2].filter(Boolean);
 
     // 3. スケジュール枠
+    const smallW = (ROW_W - SMALL_GAP) / 2;
+    const smallH = (frameSmall ? frameSmall.height / frameSmall.width : 164 / 782) * smallW;
     if (picks.length === 0) {
       if (frameHoliday) ctx.drawImage(frameHoliday, ROW_X, rowY, ROW_W, ROW_H);
     } else if (picks.length === 1) {
       if (frameLarge) ctx.drawImage(frameLarge, ROW_X, rowY, ROW_W, ROW_H);
-    } else {
-      const sw = ROW_W / 2 - 2;
-      if (frameSmall) {
-        ctx.drawImage(frameSmall, ROW_X, rowY, sw, ROW_H);
-        ctx.drawImage(frameSmall, ROW_X + ROW_W - sw, rowY, sw, ROW_H);
-      }
+    } else if (frameSmall) {
+      ctx.drawImage(frameSmall, ROW_X, rowY, smallW, smallH);
+      ctx.drawImage(frameSmall, ROW_X + ROW_W - smallW, rowY, smallW, smallH);
     }
 
-    // 4. 日にち画像
-    const cy = rowY + ROW_H / 2;
-    if (dateImg) ctx.drawImage(dateImg, DATE_X, cy - DATE_H / 2, DATE_W, DATE_H);
-
-    // 5. 曜日画像
-    const dayImg = dayImgs[i];
-    if (dayImg) ctx.drawImage(dayImg, DATE_X - 14, cy - DATE_H / 2 - 4, DAY_ICON_W, DAY_ICON_H);
-
-    // 6-a. 日付テキスト
-    const cx = DATE_X + DATE_W / 2;
-    ctx.textAlign = "center";
-    ctx.font = `900 30px ${FONT_FAMILY}`;
-    drawOutlinedText(ctx, String(day.getMonth() + 1), cx - 22, cy + 22, { fill: "#6b4a1e", stroke: "#fff8e6", lineWidth: 4 });
-    drawOutlinedText(ctx, String(day.getDate()), cx + 22, cy + 28, { fill: "#6b4a1e", stroke: "#fff8e6", lineWidth: 4 });
+    // 4〜6 は全行の枠を描いた後にまとめて描画する (丸枠が前の行の枠・バッジに隠れないように)
 
     // 6-b. スケジュール文字
+    const fcy = rowY + ROW_H / 2; // 枠の縦中心
     if (picks.length === 1) {
       const s = picks[0];
       const time = formatTime(s.time);
-      const areaX = ROW_X + ROW_W * 0.07;
-      const areaW = ROW_W * 0.78;
+      const areaX = ROW_X + 110;
+      const areaW = ROW_W - 110 - 150;
       ctx.textAlign = "left";
       let cursor = areaX;
       if (time) {
-        ctx.font = `800 30px ${FONT_FAMILY}`;
+        ctx.font = `800 34px ${FONT_FAMILY}`;
         const tw = ctx.measureText(time).width;
-        drawOutlinedText(ctx, time, cursor, cy + 11, { fill: "#2b6cb0" });
-        cursor += tw + 22;
+        drawOutlinedText(ctx, time, cursor, fcy + 12, { fill: "#2b6cb0" });
+        cursor += tw + 24;
       }
-      const titleSize = fitText(ctx, s.title, areaW - (cursor - areaX), 40);
+      const titleSize = fitText(ctx, s.title, areaW - (cursor - areaX), 46);
       ctx.font = `800 ${titleSize}px ${FONT_FAMILY}`;
-      drawOutlinedText(ctx, s.title, cursor, cy + titleSize * 0.36, { fill: "#1e293b" });
+      drawOutlinedText(ctx, s.title, cursor, fcy + titleSize * 0.36, { fill: "#1e293b" });
     } else if (picks.length === 2) {
-      const sw = ROW_W / 2 - 2;
       picks.forEach((s, k) => {
-        const fx = k === 0 ? ROW_X : ROW_X + ROW_W - sw;
-        const areaX = fx + sw * 0.09;
-        const areaW = sw * 0.76;
+        const fx = k === 0 ? ROW_X : ROW_X + ROW_W - smallW;
+        const areaX = fx + (k === 0 ? 110 : 70);
+        const areaW = smallW - (k === 0 ? 110 : 70) - 90;
         const time = formatTime(s.time);
         ctx.textAlign = "left";
         if (time) {
-          ctx.font = `800 24px ${FONT_FAMILY}`;
-          drawOutlinedText(ctx, time, areaX, rowY + 38, { fill: "#2b6cb0" });
+          ctx.font = `800 26px ${FONT_FAMILY}`;
+          drawOutlinedText(ctx, time, areaX, rowY + 44, { fill: "#2b6cb0" });
         }
-        const titleSize = fitText(ctx, s.title, areaW, 32);
+        const titleSize = fitText(ctx, s.title, areaW, 36);
         ctx.font = `800 ${titleSize}px ${FONT_FAMILY}`;
-        drawOutlinedText(ctx, s.title, areaX, rowY + (time ? 78 : 62), { fill: "#1e293b" });
+        drawOutlinedText(ctx, s.title, areaX, rowY + (time ? 88 : 68), { fill: "#1e293b" });
       });
     }
+  }
+
+  // 4. 日にち画像 + 日付テキスト (枠の左上にはみ出して配置)
+  for (let i = 0; i < 7; i++) {
+    const day = addDays(state.monday, i);
+    const dateTop = ROW_Y0 + i * ROW_PITCH + DATE_DY;
+    const cx = DATE_X + DATE_W / 2;
+    const cy = dateTop + DATE_H / 2;
+    if (dateImg) ctx.drawImage(dateImg, DATE_X, dateTop, DATE_W, DATE_H);
+    ctx.font = `900 22px ${FONT_FAMILY}`;
+    const dateStyle = { fill: "#6b4a1e", stroke: "#fff8e6", lineWidth: 3 };
+    ctx.textAlign = "right";
+    drawOutlinedText(ctx, String(day.getMonth() + 1), cx - 4, cy + 18, dateStyle);
+    ctx.textAlign = "left";
+    drawOutlinedText(ctx, String(day.getDate()), cx + 5, cy + 27, dateStyle);
+  }
+
+  // 5. 曜日画像 (丸枠の右下 / 日にち画像より手前)
+  for (let i = 0; i < 7; i++) {
+    const dayImg = dayImgs[i];
+    if (dayImg) ctx.drawImage(dayImg, DAY_ICON_X, ROW_Y0 + i * ROW_PITCH + DAY_ICON_DY, DAY_ICON_W, DAY_ICON_H);
   }
 
   // 3. コメント枠 + 6-c. コメントテキスト
