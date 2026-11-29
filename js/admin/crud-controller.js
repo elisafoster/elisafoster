@@ -5,6 +5,7 @@
 
 import { api } from "../common/api-client.js";
 import { Modal } from "../common/modal.js";
+import { openScheduleTableGenerator } from "./schedule-table-generator.js?v=20261129_schedule_table";
 import { Toast } from "../common/toast.js?v=20261025_single_toast";
 import { RichTextEditor } from "./richtext-editor.js";
 import { escapeHtml } from "../common/utils.js";
@@ -4644,6 +4645,34 @@ export class CrudController {
       await this.commitScheduleChanges();
     };
     actions.appendChild(commitBtn);
+
+    // 「スケジュール表の生成」ボタン (告知用スケジュール表画像をCanvasで合成)
+    const tableGenBtn = document.createElement("button");
+    tableGenBtn.type = "button";
+    tableGenBtn.className = "app-btn app-btn-secondary";
+    tableGenBtn.innerHTML = "🗓️ スケジュール表の生成";
+    tableGenBtn.onclick = async () => {
+      tableGenBtn.disabled = true;
+      try {
+        let visuals = [];
+        try {
+          const vRes = await api.getTable("visual");
+          visuals = Array.isArray(vRes) ? vRes : (vRes ? [vRes] : []);
+        } catch (e) {
+          visuals = [];
+        }
+        await openScheduleTableGenerator({
+          schedules: this.scheduleState.currentRecords || [],
+          visuals,
+        });
+      } catch (err) {
+        console.error("[Schedule Table Generator Error]:", err);
+        Toast.error(`スケジュール表の生成画面を開けませんでした: ${err.message}`);
+      } finally {
+        tableGenBtn.disabled = false;
+      }
+    };
+    actions.appendChild(tableGenBtn);
 
     header.appendChild(actions);
     card.appendChild(header);
