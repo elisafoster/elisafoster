@@ -4615,14 +4615,16 @@ export class CrudController {
     header.appendChild(titleGroup);
 
     const actions = document.createElement("div");
-    actions.className = "admin-card-actions";
-    actions.style.cssText = "display: flex; align-items: center; gap: 10px;";
+    actions.className = "admin-card-actions admin-schedule-card-actions";
+
+    const primaryRow = document.createElement("div");
+    primaryRow.className = "admin-schedule-actions-primary";
 
     const addBtn = document.createElement("button");
     addBtn.className = "app-btn app-btn-primary";
     addBtn.innerHTML = "+ 新規追加";
     addBtn.onclick = () => this.openScheduleModal(null, tags);
-    actions.appendChild(addBtn);
+    primaryRow.appendChild(addBtn);
 
     // 新規追加ボタンの横に「更新反映」ボタンを設置（オレンジ色）
     const commitBtn = document.createElement("button");
@@ -4644,12 +4646,13 @@ export class CrudController {
     commitBtn.onclick = async () => {
       await this.commitScheduleChanges();
     };
-    actions.appendChild(commitBtn);
+    primaryRow.appendChild(commitBtn);
+    actions.appendChild(primaryRow);
 
     // 「スケジュール表の生成」ボタン (告知用スケジュール表画像をCanvasで合成)
     const tableGenBtn = document.createElement("button");
     tableGenBtn.type = "button";
-    tableGenBtn.className = "app-btn app-btn-secondary";
+    tableGenBtn.className = "app-btn app-btn-secondary admin-schedule-table-gen-btn";
     tableGenBtn.innerHTML = "🗓️ スケジュール表の生成";
     tableGenBtn.onclick = async () => {
       tableGenBtn.disabled = true;

@@ -4551,3 +4551,33 @@ input[type="time"]::-webkit-calendar-picker-indicator {
     position: static;
   }
 }
+
+/* スケジュール管理ヘッダーアクション: PCは横1列、スマホは2段 (1段目: 新規追加｜更新反映 / 2段目: スケジュール表の生成) */
+.admin-schedule-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-schedule-actions-primary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+@media (max-width: 768px) {
+  .admin-schedule-card-actions {
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    gap: 10px;
+  }
+
+  .admin-schedule-actions-primary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+}
