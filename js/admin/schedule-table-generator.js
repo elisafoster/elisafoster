@@ -39,14 +39,14 @@ const ROW_Y0 = 202; // 1行目の上端
 const ROW_PITCH = 120; // 行ピッチ
 const ROW_H = 111; // 枠の高さ
 const SMALL_GAP = 12; // 2枠の間隔
-const DATE_W = 112; // 日にち丸枠 (枠の左上にはみ出して配置)
-const DATE_H = 110;
-const DATE_X = 13;
-const DATE_DY = -22; // 丸枠の上端 = 行上端 + DATE_DY
+const DATE_W = 124; // 日にち丸枠 (枠の左上にはみ出して配置)
+const DATE_H = 122;
+const DATE_X = 6;
+const DATE_DY = -25; // 丸枠の上端 = 行上端 + DATE_DY
 const DAY_ICON_W = 70; // 曜日バッジ (丸枠の右下)
 const DAY_ICON_H = 67;
-const DAY_ICON_X = 98;
-const DAY_ICON_DY = 45;
+const DAY_ICON_X = 102;
+const DAY_ICON_DY = 46;
 const COMMENT_RECT = { x: 1178, y: 892, w: 731, h: 180 };
 // 背景画像 (schedule_background.png) 右側の表示フレーム透過窓 (X=1234..1842, Y=237..853)
 const STANDING_FRAME = { x: 1234, y: 237, w: 609, h: 617 };
@@ -353,12 +353,12 @@ export async function renderTable(canvas, state) {
     const cx = DATE_X + DATE_W / 2;
     const cy = dateTop + DATE_H / 2;
     if (dateImg) ctx.drawImage(dateImg, DATE_X, dateTop, DATE_W, DATE_H);
-    ctx.font = `900 25px ${FONT_FAMILY}`;
+    ctx.font = `900 28px ${FONT_FAMILY}`;
     const dateStyle = { fill: "#6b4a1e", stroke: "#fff8e6", lineWidth: 3.5 };
     ctx.textAlign = "right";
-    drawOutlinedText(ctx, String(day.getMonth() + 1), cx - 6, cy + 13, dateStyle);
+    drawOutlinedText(ctx, String(day.getMonth() + 1), cx - 6, cy + 11, dateStyle);
     ctx.textAlign = "left";
-    drawOutlinedText(ctx, String(day.getDate()), cx + 4, cy + 30, dateStyle);
+    drawOutlinedText(ctx, String(day.getDate()), cx + 2, cy + 23, dateStyle);
   }
 
   // 5. 曜日画像 (丸枠の右下 / 日にち画像より手前)
