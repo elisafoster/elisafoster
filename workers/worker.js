@@ -219,8 +219,42 @@ export default {
           if (!pat) {
             return jsonResponse({ error: "GitHub PAT is not configured" }, 400);
           }
+          const fileName = targetPath.split("/").pop() || "";
+          if (fileName.startsWith(".")) {
+            return jsonResponse({ error: "Hidden/system files cannot be deleted" }, 400);
+          }
 
           try {
+            // フォルダ内最後のファイル削除時にGit上でフォルダ自体が消滅しないよう .gitkeep を事前確保
+            const segments = targetPath.split("/");
+            const folderPath = segments.length > 1 ? segments.slice(0, -1).join("/") : "";
+            if (folderPath) {
+              const gitkeepUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${folderPath}/.gitkeep`;
+              const keepCheck = await fetch(gitkeepUrl, {
+                headers: {
+                  "User-Agent": "ElisaOfficialApp/1.0",
+                  "Accept": "application/vnd.github.v3+json",
+                  "Authorization": `token ${pat}`
+                }
+              });
+              if (keepCheck.status === 404) {
+                await fetch(gitkeepUrl, {
+                  method: "PUT",
+                  headers: {
+                    "User-Agent": "ElisaOfficialApp/1.0",
+                    "Accept": "application/vnd.github.v3+json",
+                    "Content-Type": "application/json",
+                    "Authorization": `token ${pat}`
+                  },
+                  body: JSON.stringify({
+                    message: `Keep folder ${folderPath} via .gitkeep`,
+                    content: "",
+                    branch: "main"
+                  })
+                });
+              }
+            }
+
             const ghUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${targetPath}`;
             const ghResp = await fetch(ghUrl, {
               method: "DELETE",

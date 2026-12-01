@@ -17146,10 +17146,12 @@ export class CrudController {
       })
     );
 
-    // キャッシュにも同期保存
+    // キャッシュにも同期保存 (.gitkeep 等のドットファイルは除外)
     if (!this._folderLibraryCacheMap) this._folderLibraryCacheMap = new Map();
     ghResultsMap.forEach((files, folderPath) => {
-      const fileNames = files.filter((f) => f.type === "file" && f.name).map((f) => f.name);
+      const fileNames = files
+        .filter((f) => f.type === "file" && f.name && !f.name.startsWith("."))
+        .map((f) => f.name);
       this._folderLibraryCacheMap.set(folderPath, fileNames);
     });
 
@@ -17172,10 +17174,11 @@ export class CrudController {
         const fileMap = new Map();
 
         // GitHub APIで実在ファイル一覧が取得できている場合は、GitHub上の実在ファイルのみを正として採用
+        // (.gitkeep 等のフォルダ保持用ドットファイルはUI表示対象から除外)
         if (ghResultsMap.has(pCfg.path)) {
           const ghFiles = ghResultsMap.get(pCfg.path) || [];
           ghFiles.forEach((item) => {
-            if (item.type === "file") {
+            if (item.type === "file" && item.name && !item.name.startsWith(".")) {
               fileMap.set(item.name, {
                 name: item.name,
                 path: item.path,
@@ -17657,6 +17660,43 @@ export class CrudController {
       confirmBtn.textContent = "削除中...";
 
       try {
+        if (!file.name || file.name.startsWith(".")) {
+          throw new Error("システム保持ファイルは削除できません。");
+        }
+
+        // 0. フォルダ内の全画像削除時にGit上でフォルダ自体が消滅しないよう、先に .gitkeep の存在を保証する
+        const pathSegments = String(file.path || "").split("/");
+        const folderPath = pathSegments.length > 1 ? pathSegments.slice(0, -1).join("/") : "";
+        if (folderPath && pat) {
+          const gitkeepPath = `${folderPath}/.gitkeep`;
+          const gitkeepUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${gitkeepPath}`;
+          try {
+            const keepCheck = await fetch(gitkeepUrl, {
+              headers: {
+                Authorization: `token ${pat}`,
+                Accept: "application/vnd.github.v3+json",
+              },
+            });
+            if (keepCheck.status === 404) {
+              await fetch(gitkeepUrl, {
+                method: "PUT",
+                headers: {
+                  Authorization: `token ${pat}`,
+                  Accept: "application/vnd.github.v3+json",
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  message: `Keep folder ${folderPath} via .gitkeep`,
+                  content: "",
+                  branch: "main",
+                }),
+              });
+            }
+          } catch (keepErr) {
+            console.warn("[AssetDelete] .gitkeep ensure skipped:", keepErr);
+          }
+        }
+
         let fileSha = file.sha;
 
         // 1. まず Worker プロキシ経由で削除を試行 (サーバー側PATで確実に削除)

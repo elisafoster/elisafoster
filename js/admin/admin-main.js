@@ -5,7 +5,7 @@
 
 import { AuthManager } from "./auth-manager.js";
 import { MenuManager } from "./menu-manager.js?v=20261030_manual_link";
-import { CrudController } from "./crud-controller.js?v=20261201_schedule_date_icon_lg";
+import { CrudController } from "./crud-controller.js?v=20261202_asset_keep_folder";
 import { MaintenanceManager } from "./maintenance-manager.js?v=20261024_github_storage_format";
 import { PwaInstaller } from "../common/pwa-installer.js";
 
