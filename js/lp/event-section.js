@@ -9,9 +9,75 @@
 import { api } from "../common/api-client.js";
 
 export class EventSection {
+  /**
+   * イベント日時文字列を安全に Date へ変換 (ローカル時刻基準)
+   * 例: "2026-10-12 12:00:00", "2026-10-12T12:00", "2026-10-12"
+   */
+  static parseEventDateTime(dateStr, isEnd = false) {
+    if (dateStr === null || dateStr === undefined) return null;
+    const raw = String(dateStr).trim();
+    if (!raw) return null;
+
+    if (/[Zz]|[+-]\d{2}:?\d{2}$/.test(raw)) {
+      const isoDate = new Date(raw);
+      return isNaN(isoDate.getTime()) ? null : isoDate;
+    }
+
+    const match = raw.match(
+      /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/
+    );
+    if (match) {
+      const year = Number(match[1]);
+      const month = Number(match[2]) - 1;
+      const day = Number(match[3]);
+      if (match[4] !== undefined && match[5] !== undefined) {
+        const hour = Number(match[4]);
+        const minute = Number(match[5]);
+        const sec = match[6] !== undefined ? Number(match[6]) : (isEnd ? 59 : 0);
+        const ms = isEnd ? 999 : 0;
+        const d = new Date(year, month, day, hour, minute, sec, ms);
+        return isNaN(d.getTime()) ? null : d;
+      }
+      const d = isEnd
+        ? new Date(year, month, day, 23, 59, 59, 999)
+        : new Date(year, month, day, 0, 0, 0, 0);
+      return isNaN(d.getTime()) ? null : d;
+    }
+
+    const fallback = new Date(raw.replace(/-/g, "/").replace("T", " "));
+    return isNaN(fallback.getTime()) ? null : fallback;
+  }
+
+  /**
+   * 開始日時(start_at)〜終了日時(end_at)の期間内に該当する表示可能なイベントのみ抽出
+   */
+  static filterActiveEvents(eventList, now = new Date()) {
+    if (!Array.isArray(eventList)) return [];
+    const nowTime = now instanceof Date ? now.getTime() : Date.now();
+
+    return eventList.filter((e) => {
+      if (!e || !e.banner || !String(e.banner).trim()) return false;
+
+      const hasStart = e.start_at !== null && e.start_at !== undefined && String(e.start_at).trim() !== "";
+      const hasEnd = e.end_at !== null && e.end_at !== undefined && String(e.end_at).trim() !== "";
+
+      if (hasStart) {
+        const startDate = EventSection.parseEventDateTime(e.start_at, false);
+        if (!startDate || nowTime < startDate.getTime()) return false;
+      }
+
+      if (hasEnd) {
+        const endDate = EventSection.parseEventDateTime(e.end_at, true);
+        if (!endDate || nowTime > endDate.getTime()) return false;
+      }
+
+      return true;
+    });
+  }
+
   constructor(container, eventList) {
     this.container = container;
-    this.events = Array.isArray(eventList) ? eventList.filter((e) => e && e.banner) : [];
+    this.events = EventSection.filterActiveEvents(eventList);
     this.currentIndex = 1; // クローン先頭の次 (実データ 0番目)
     this.timer = null;
     this.autoplayInterval = 4500;
@@ -23,12 +89,20 @@ export class EventSection {
     this.stopAutoplay();
     this.container.innerHTML = "";
 
+    // 表示可能なイベントバナーが1件もない場合はセクションごと非表示
     if (this.events.length === 0) {
-      const emptyMsg = document.createElement("p");
-      emptyMsg.className = "lp-event-empty-msg";
-      emptyMsg.textContent = "現在開催中のイベントはありません";
-      this.container.appendChild(emptyMsg);
+      this.container.style.display = "none";
+      const parentSection = this.container.closest(".lp-section");
+      if (parentSection) {
+        parentSection.style.display = "none";
+      }
       return;
+    }
+
+    this.container.style.display = "";
+    const parentSection = this.container.closest(".lp-section");
+    if (parentSection) {
+      parentSection.style.display = "";
     }
 
     // 1件のみの場合はスライダーにせず単一バナーとして表示

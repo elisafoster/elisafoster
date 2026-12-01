@@ -8,7 +8,7 @@
 
 import { api } from "../common/api-client.js";
 import { ProfileSection } from "./profile-section.js?v=20261115_catchphrase_hidden";
-import { EventSection } from "./event-section.js";
+import { EventSection } from "./event-section.js?v=20261201_event_period_filter";
 import { NoticeSection } from "./notice-section.js?v=20261024_notice_flex_shrink_fix";
 import { ScheduleSection } from "./schedule-section.js";
 import { GallerySection } from "./gallery-section.js";
@@ -45,6 +45,12 @@ class LpApp {
 
       // 3. 各セクションデータの並行取得
       await this.loadAllSectionData();
+
+      // 表示期間中のイベントバナーが1件もない場合、イベントセクション自体（ナビ・装飾含む）を非表示にする
+      const activeEvents = EventSection.filterActiveEvents(this.allData.event);
+      if (activeEvents.length === 0) {
+        this.sections = this.sections.filter((sec) => this.resolveSectionKey(sec) !== "EVENT");
+      }
 
       // 4. ヘッダーナビゲーション生成
       this.buildHeaderNav();
