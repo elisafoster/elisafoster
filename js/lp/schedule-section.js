@@ -55,30 +55,9 @@ export class ScheduleSection {
     return d;
   }
 
-  // 表示開始週の月曜日を計算
+  // 表示開始週の月曜日を計算 (デフォルトは常に今週)
   computeInitialMonday() {
-    const today = new Date();
-    const todayMonday = this.getMondayOfWeek(today);
-
-    if (this.schedules.length === 0) return todayMonday;
-
-    const validDates = this.schedules
-      .filter((s) => s.schedule_at)
-      .map((s) => s.schedule_at)
-      .sort();
-
-    if (validDates.length === 0) return todayMonday;
-
-    const todayStr = this.formatDateKey(today);
-    // 今日以降の最も直近の予定がある週
-    const upcoming = validDates.find((d) => d >= todayStr);
-    if (upcoming) {
-      return this.getMondayOfWeek(this.parseDateKey(upcoming));
-    }
-
-    // 今日以降がなければ最後の予定の週
-    const lastDate = validDates[validDates.length - 1];
-    return this.getMondayOfWeek(this.parseDateKey(lastDate));
+    return this.getMondayOfWeek(new Date());
   }
 
   // 初期選択日キーを計算

@@ -10,7 +10,7 @@ import { api } from "../common/api-client.js";
 import { ProfileSection } from "./profile-section.js?v=20261115_catchphrase_hidden";
 import { EventSection } from "./event-section.js?v=20261201_event_period_filter";
 import { NoticeSection } from "./notice-section.js?v=20261024_notice_flex_shrink_fix";
-import { ScheduleSection } from "./schedule-section.js";
+import { ScheduleSection } from "./schedule-section.js?v=20261211_default_current_week";
 import { GallerySection } from "./gallery-section.js";
 import { MovieSection } from "./movie-section.js?v=20261025_playlist_autoplay_next";
 import { ShopSection } from "./shop-section.js";
