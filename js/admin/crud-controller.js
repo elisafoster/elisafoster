@@ -356,6 +356,7 @@ export class CrudController {
       hasPendingChanges: false,
     };
     this.scheduleLibraryCache = null;
+    this.scheduleSelectedMonday = null;
 
     // ギャラリー (gallery) 専用のドラフト状態（更新反映ボタンを押すまでD1に保存しない）
     this.galleryState = {
@@ -4685,293 +4686,463 @@ export class CrudController {
       card.appendChild(alertBar);
     }
 
-    // テーブル生成
-    const tableContainer = document.createElement("div");
-    tableContainer.className = "admin-table-container";
+    // スケジュール週選択用ヘルパー
+    const getMondayOfWeek = (baseDate = new Date()) => {
+      const d = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+      const dow = d.getDay(); // 0(日) 〜 6(土)
+      const diff = dow === 0 ? -6 : 1 - dow;
+      d.setDate(d.getDate() + diff);
+      return d;
+    };
+    const formatYmd = (d) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    };
+    const parseYmd = (str) => {
+      const m = String(str || "").trim().replace(/\//g, "-").match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (!m) return null;
+      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      return isNaN(d.getTime()) ? null : d;
+    };
+    const normalizeYmd = (str) => {
+      const d = parseYmd(str);
+      return d ? formatYmd(d) : "";
+    };
 
-    const table = document.createElement("table");
-    table.className = "admin-table";
+    if (!this.scheduleSelectedMonday) {
+      this.scheduleSelectedMonday = getMondayOfWeek(new Date());
+    }
 
-    // thead
-    const thead = document.createElement("thead");
-    thead.innerHTML = `
-      <tr>
-        <th class="admin-table-col-actions" style="width: 80px; text-align: center;">操作</th>
-        <th style="width: 75px; text-align: center;">詳細</th>
-        <th style="width: 60px; text-align: center;">id</th>
-        <th>タイトル</th>
-        <th style="width: 140px;">タグ</th>
-        <th class="admin-table-col-notice-time" style="width: 180px;">
-          <div class="admin-th-tworow">
-            <span>日にち</span>
-            <span class="admin-th-sub">時間</span>
-          </div>
-        </th>
-        <th style="width: 120px; text-align: center;">公開フラグ</th>
-      </tr>
-    `;
-    table.appendChild(thead);
+    const todayDate = new Date();
+    const todayYmd = formatYmd(todayDate);
+    const todayMonday = getMondayOfWeek(todayDate);
+    const isCurrentWeek = formatYmd(this.scheduleSelectedMonday) === formatYmd(todayMonday);
 
-    const tbody = document.createElement("tbody");
+    // 選択中の週 (月曜〜日曜の7日間) を構築し、日付ごとにスケジュールを振り分け
+    const dayNames = ["月", "火", "水", "木", "金", "土", "日"];
+    const schedulesByDate = new Map();
+    schedules.forEach((item) => {
+      const ymd = normalizeYmd(item.schedule_at);
+      if (!ymd) return;
+      if (!schedulesByDate.has(ymd)) schedulesByDate.set(ymd, []);
+      schedulesByDate.get(ymd).push(item);
+    });
+    schedulesByDate.forEach((list) => {
+      list.sort((a, b) => {
+        const ta = a.time ? String(a.time) : "99:99";
+        const tb = b.time ? String(b.time) : "99:99";
+        if (ta !== tb) return ta.localeCompare(tb);
+        return (Number(a.id) || 0) - (Number(b.id) || 0);
+      });
+    });
 
-    if (schedules.length === 0) {
-      const emptyTr = document.createElement("tr");
-      emptyTr.innerHTML = `
-        <td colspan="7" style="text-align: center; color: #64748b; padding: 36px 16px;">
-          スケジュールデータがありません。「+ 新規追加」ボタンから登録してください。
-        </td>
-      `;
-      tbody.appendChild(emptyTr);
-    } else {
-      schedules.forEach((item) => {
-        const trMain = document.createElement("tr");
-        trMain.className = "admin-schedule-row";
-
-        const trDetail = document.createElement("tr");
-        trDetail.className = "admin-schedule-detail-row";
-        trDetail.style.display = "none";
-
-        let isRowOpen = false;
-
-        // 1. 操作列 (縦並び「編集」「削除」)
-        const tdActions = document.createElement("td");
-        tdActions.className = "admin-table-col-actions";
-        tdActions.style.textAlign = "center";
-
-        const actWrap = document.createElement("div");
-        actWrap.className = "admin-table-actions is-vertical";
-
-        const editBtn = document.createElement("button");
-        editBtn.type = "button";
-        editBtn.className = "app-btn app-btn-secondary app-btn-sm";
-        editBtn.textContent = "編集";
-        editBtn.onclick = (e) => {
-          e.stopPropagation();
-          this.openScheduleModal(item, tags);
-        };
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "app-btn app-btn-danger app-btn-sm";
-        delBtn.textContent = "削除";
-        delBtn.onclick = (e) => {
-          e.stopPropagation();
-          this.deleteRecord("schedule", item.id);
-        };
-
-        actWrap.appendChild(editBtn);
-        actWrap.appendChild(delBtn);
-        tdActions.appendChild(actWrap);
-        trMain.appendChild(tdActions);
-
-        // 2. 開閉トグル列 (操作とidの間)
-        const tdToggle = document.createElement("td");
-        tdToggle.style.textAlign = "center";
-        tdToggle.style.width = "75px";
-
-        const toggleBtn = document.createElement("button");
-        toggleBtn.type = "button";
-        toggleBtn.className = "admin-accordion-toggle-btn";
-        toggleBtn.id = `toggle-indicator-${item.id}`;
-        toggleBtn.textContent = "開く ▼";
-        toggleBtn.onclick = (e) => {
-          e.stopPropagation();
-          toggleAccordion();
-        };
-        tdToggle.appendChild(toggleBtn);
-        trMain.appendChild(tdToggle);
-
-        // 3. id列
-        const tdId = document.createElement("td");
-        tdId.style.textAlign = "center";
-        tdId.textContent = item.id;
-        trMain.appendChild(tdId);
-
-        // 4. タイトル列
-        const tdTitle = document.createElement("td");
-        tdTitle.innerHTML = `<span class="admin-schedule-title-text">${escapeHtml(item.title || "")}</span>`;
-        trMain.appendChild(tdTitle);
-
-        // 5. タグ列 (scheduleTag_id -> tagName)
-        const tdTag = document.createElement("td");
-        const tagObj = tagMap.get(String(item.scheduleTag_id));
-        if (tagObj) {
-          tdTag.innerHTML = `<span class="admin-schedule-tag-badge">${escapeHtml(tagObj.tagName)}</span>`;
-        } else if (item.scheduleTag_id) {
-          tdTag.innerHTML = `<span class="admin-schedule-tag-badge" style="opacity: 0.7;">ID: ${escapeHtml(item.scheduleTag_id)}</span>`;
-        } else {
-          tdTag.innerHTML = `<span style="color: #64748b;">-</span>`;
-        }
-        trMain.appendChild(tdTag);
-
-        // 6. 日にち / 時間 (2段表示)
-        const tdDateTime = document.createElement("td");
-        tdDateTime.className = "admin-table-col-notice-time";
-        tdDateTime.innerHTML = `
-          <div class="admin-table-twoline-datetime">
-            <div class="admin-time-row is-created">
-              <span class="admin-time-badge is-created" style="background: rgba(59, 130, 246, 0.2); color: #93c5fd; border-color: rgba(59, 130, 246, 0.3);">日にち</span>
-              <span class="admin-time-val">${escapeHtml(item.schedule_at || "-")}</span>
-            </div>
-            <div class="admin-time-row is-scheduled">
-              <span class="admin-time-badge is-scheduled" style="background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border-color: rgba(168, 85, 247, 0.3);">時間</span>
-              <span class="admin-time-val">${escapeHtml(item.time || "-")}</span>
-            </div>
-          </div>
-        `;
-        trMain.appendChild(tdDateTime);
-
-        // 7. 公開フラグ (トグルスイッチ表示)
-        const tdActive = document.createElement("td");
-        tdActive.style.textAlign = "center";
-
-        const isActive = item.is_active === 1 || item.is_active === true || item.is_active === "1";
-
-        const switchLabel = document.createElement("label");
-        switchLabel.className = "admin-switch-label";
-        switchLabel.style.cssText = "justify-content: center; margin: 0 auto;";
-
-        const switchInput = document.createElement("input");
-        switchInput.type = "checkbox";
-        switchInput.className = "admin-switch-input";
-        switchInput.checked = isActive;
-
-        const switchSlider = document.createElement("span");
-        switchSlider.className = "admin-switch-slider";
-
-        const statusText = document.createElement("span");
-        statusText.className = "admin-switch-status-text";
-        statusText.style.cssText = "font-size: 0.82rem; min-width: 42px; text-align: left;";
-        statusText.textContent = isActive ? "表示" : "非表示";
-
-        switchInput.onchange = (e) => {
-          e.stopPropagation();
-          const newActive = switchInput.checked ? 1 : 0;
-          statusText.textContent = newActive ? "表示" : "非表示";
-          item.is_active = newActive;
-          this.scheduleState.hasPendingChanges = true;
-          this.renderScheduleTab();
-        };
-
-        // トグルのクリックがアコーディオン開閉をトリガーしないようバブリング防止
-        switchLabel.onclick = (e) => e.stopPropagation();
-
-        switchLabel.appendChild(switchInput);
-        switchLabel.appendChild(switchSlider);
-        switchLabel.appendChild(statusText);
-        tdActive.appendChild(switchLabel);
-        trMain.appendChild(tdActive);
-
-        // ========================================================
-        // アコーディオン詳細行 (detail / Image / link)
-        // ========================================================
-        const tdDetailCell = document.createElement("td");
-        tdDetailCell.colSpan = 7;
-        tdDetailCell.className = "admin-schedule-detail-cell";
-
-        const detailBox = document.createElement("div");
-        detailBox.className = "admin-schedule-detail-box";
-
-        // 詳細 (detail)
-        const secDetail = document.createElement("div");
-        secDetail.className = "admin-schedule-detail-section";
-        secDetail.innerHTML = `
-          <div class="admin-schedule-detail-heading">
-            <span>📝 詳細</span>
-          </div>
-          <div class="admin-schedule-detail-body is-text">
-            ${item.detail ? escapeHtml(item.detail) : '<span style="color: #64748b;">(詳細なし)</span>'}
-          </div>
-        `;
-        detailBox.appendChild(secDetail);
-
-        // 画像 (Image)
-        const secImage = document.createElement("div");
-        secImage.className = "admin-schedule-detail-section";
-        const hasImg = item.Image || item.image;
-        if (hasImg) {
-          const imgUrl = api.resolveAssetUrl(hasImg, "schedule");
-          secImage.innerHTML = `
-            <div class="admin-schedule-detail-heading">
-              <span>🖼️ 画像</span>
-            </div>
-            <div class="admin-schedule-detail-body">
-              <div class="admin-schedule-img-wrap">
-                <img src="${escapeHtml(imgUrl)}" alt="スケジュール画像" class="admin-schedule-detail-img" title="クリックで拡大表示" />
-                <span class="admin-schedule-img-name">${escapeHtml(hasImg)}</span>
-              </div>
-            </div>
-          `;
-          secImage.querySelector("img").onclick = (e) => {
-            e.stopPropagation();
-            this.openImageDetailModal(imgUrl, item.title || "スケジュール画像", {
-              costumeName: item.title,
-              columnLabel: "スケジュール画像",
-              path: hasImg,
-            });
-          };
-        } else {
-          secImage.innerHTML = `
-            <div class="admin-schedule-detail-heading">
-              <span>🖼️ 画像</span>
-            </div>
-            <div class="admin-schedule-detail-body">
-              <span style="color: #64748b;">(画像なし)</span>
-            </div>
-          `;
-        }
-        detailBox.appendChild(secImage);
-
-        // リンク (link)
-        const secLink = document.createElement("div");
-        secLink.className = "admin-schedule-detail-section";
-        if (item.link) {
-          secLink.innerHTML = `
-            <div class="admin-schedule-detail-heading">
-              <span>🔗 リンク</span>
-            </div>
-            <div class="admin-schedule-detail-body">
-              <a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer" class="admin-schedule-link-anchor" title="${escapeHtml(item.link)}">
-                ${escapeHtml(item.link)} ↗
-              </a>
-            </div>
-          `;
-        } else {
-          secLink.innerHTML = `
-            <div class="admin-schedule-detail-heading">
-              <span>🔗 リンク</span>
-            </div>
-            <div class="admin-schedule-detail-body">
-              <span style="color: #64748b;">(リンクなし)</span>
-            </div>
-          `;
-        }
-        detailBox.appendChild(secLink);
-
-        tdDetailCell.appendChild(detailBox);
-        trDetail.appendChild(tdDetailCell);
-
-        // 行クリックまたはトグルボタンでアコーディオン開閉
-        const toggleAccordion = () => {
-          isRowOpen = !isRowOpen;
-          trDetail.style.display = isRowOpen ? "table-row" : "none";
-          const indicator = trMain.querySelector(`#toggle-indicator-${item.id}`);
-          if (indicator) {
-            indicator.textContent = isRowOpen ? "閉じる ▲" : "開く ▼";
-            indicator.classList.toggle("is-open", isRowOpen);
-          }
-        };
-
-        trMain.onclick = toggleAccordion;
-
-        tbody.appendChild(trMain);
-        tbody.appendChild(trDetail);
+    const weekDays = [];
+    let weekTotalCount = 0;
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(
+        this.scheduleSelectedMonday.getFullYear(),
+        this.scheduleSelectedMonday.getMonth(),
+        this.scheduleSelectedMonday.getDate() + i
+      );
+      const ymd = formatYmd(d);
+      const dayItems = schedulesByDate.get(ymd) || [];
+      weekTotalCount += dayItems.length;
+      weekDays.push({
+        date: d,
+        ymd,
+        month: d.getMonth() + 1,
+        day: d.getDate(),
+        dayName: dayNames[i],
+        idx: i,
+        isToday: ymd === todayYmd,
+        isSat: i === 5,
+        isSun: i === 6,
+        items: dayItems,
       });
     }
 
-    table.appendChild(tbody);
-    tableContainer.appendChild(table);
-    card.appendChild(tableContainer);
+    // 週選択バー
+    const weekStart = weekDays[0];
+    const weekEnd = weekDays[6];
+    const rangeLabelText =
+      weekStart.date.getFullYear() === weekEnd.date.getFullYear()
+        ? `${weekStart.date.getFullYear()}年${weekStart.month}月${weekStart.day}日(月) 〜 ${weekEnd.month}月${weekEnd.day}日(日)`
+        : `${weekStart.date.getFullYear()}年${weekStart.month}月${weekStart.day}日(月) 〜 ${weekEnd.date.getFullYear()}年${weekEnd.month}月${weekEnd.day}日(日)`;
+
+    const weekBar = document.createElement("div");
+    weekBar.className = "admin-schedule-week-bar";
+    weekBar.innerHTML = `
+      <div class="admin-schedule-week-nav">
+        <button type="button" class="app-btn app-btn-secondary app-btn-sm admin-schedule-week-btn" id="schedule-week-prev">◀ 前週</button>
+        <button type="button" class="app-btn app-btn-secondary app-btn-sm admin-schedule-week-btn ${isCurrentWeek ? "is-current" : ""}" id="schedule-week-today">今週</button>
+        <button type="button" class="app-btn app-btn-secondary app-btn-sm admin-schedule-week-btn" id="schedule-week-next">次週 ▶</button>
+      </div>
+      <div class="admin-schedule-week-range-group">
+        <div class="admin-schedule-week-range-text">
+          <span>📅</span>
+          <span>${escapeHtml(rangeLabelText)}</span>
+          <span class="admin-count-badge admin-schedule-week-count">この週: ${weekTotalCount}件</span>
+        </div>
+        <input
+          type="date"
+          class="admin-form-input admin-schedule-week-date-input"
+          id="schedule-week-date-picker"
+          value="${escapeHtml(weekStart.ymd)}"
+          title="選択した日付を含む週（月〜日）へ移動"
+        />
+      </div>
+    `;
+
+    weekBar.querySelector("#schedule-week-prev").onclick = () => {
+      const nextM = new Date(this.scheduleSelectedMonday);
+      nextM.setDate(nextM.getDate() - 7);
+      this.scheduleSelectedMonday = nextM;
+      this.renderScheduleTab();
+    };
+    weekBar.querySelector("#schedule-week-today").onclick = () => {
+      this.scheduleSelectedMonday = getMondayOfWeek(new Date());
+      this.renderScheduleTab();
+    };
+    weekBar.querySelector("#schedule-week-next").onclick = () => {
+      const nextM = new Date(this.scheduleSelectedMonday);
+      nextM.setDate(nextM.getDate() + 7);
+      this.scheduleSelectedMonday = nextM;
+      this.renderScheduleTab();
+    };
+    weekBar.querySelector("#schedule-week-date-picker").onchange = (e) => {
+      const picked = parseYmd(e.target.value);
+      if (!picked) return;
+      this.scheduleSelectedMonday = getMondayOfWeek(picked);
+      this.renderScheduleTab();
+    };
+    card.appendChild(weekBar);
+
+    // 週内の各日付セクション生成 (月〜日の7日間)
+    const daysWrap = document.createElement("div");
+    daysWrap.className = "admin-schedule-week-days";
+
+    weekDays.forEach((dayInfo) => {
+      const dayCard = document.createElement("div");
+      dayCard.className = `admin-schedule-day-card${dayInfo.isToday ? " is-today" : ""}${dayInfo.isSat ? " is-sat" : ""}${dayInfo.isSun ? " is-sun" : ""}${dayInfo.items.length > 0 ? " has-items" : ""}`;
+
+      // 日付ヘッダー (日付 + 曜日 + 件数 + 「+ 追加」ボタン)
+      const dayHeader = document.createElement("div");
+      dayHeader.className = "admin-schedule-day-header";
+
+      const dayHeaderLeft = document.createElement("div");
+      dayHeaderLeft.className = "admin-schedule-day-header-left";
+      dayHeaderLeft.innerHTML = `
+        <span class="admin-schedule-day-badge">${dayInfo.dayName}</span>
+        <span class="admin-schedule-day-date-main">${dayInfo.month}月${dayInfo.day}日</span>
+        <span class="admin-schedule-day-ymd">${escapeHtml(dayInfo.ymd)}</span>
+        ${dayInfo.isToday ? '<span class="admin-schedule-today-pill">今日</span>' : ""}
+        <span class="admin-count-badge admin-schedule-day-count">${dayInfo.items.length}件</span>
+      `;
+      dayHeader.appendChild(dayHeaderLeft);
+
+      const dayAddBtn = document.createElement("button");
+      dayAddBtn.type = "button";
+      dayAddBtn.className = "app-btn app-btn-primary app-btn-sm admin-schedule-day-add-btn";
+      dayAddBtn.innerHTML = "+ 追加";
+      dayAddBtn.title = `${dayInfo.ymd} (${dayInfo.dayName}) にスケジュールを追加`;
+      dayAddBtn.onclick = () => {
+        this.openScheduleModal(null, tags, { schedule_at: dayInfo.ymd });
+      };
+      dayHeader.appendChild(dayAddBtn);
+
+      dayCard.appendChild(dayHeader);
+
+      // 日付ボディ (スケジュール一覧テーブル または 空メッセージ)
+      const dayBody = document.createElement("div");
+      dayBody.className = "admin-schedule-day-body";
+
+      if (dayInfo.items.length === 0) {
+        dayBody.innerHTML = `<div class="admin-schedule-day-empty">この日の予定はありません</div>`;
+      } else {
+        const tableContainer = document.createElement("div");
+        tableContainer.className = "admin-table-container";
+
+        const table = document.createElement("table");
+        table.className = "admin-table";
+
+        const thead = document.createElement("thead");
+        thead.innerHTML = `
+          <tr>
+            <th class="admin-table-col-actions" style="width: 80px; text-align: center;">操作</th>
+            <th style="width: 75px; text-align: center;">詳細</th>
+            <th style="width: 60px; text-align: center;">id</th>
+            <th>タイトル</th>
+            <th style="width: 140px;">タグ</th>
+            <th class="admin-table-col-notice-time" style="width: 180px;">
+              <div class="admin-th-tworow">
+                <span>日にち</span>
+                <span class="admin-th-sub">時間</span>
+              </div>
+            </th>
+            <th style="width: 120px; text-align: center;">公開フラグ</th>
+          </tr>
+        `;
+        table.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
+
+        dayInfo.items.forEach((item) => {
+          const trMain = document.createElement("tr");
+          trMain.className = "admin-schedule-row";
+
+          const trDetail = document.createElement("tr");
+          trDetail.className = "admin-schedule-detail-row";
+          trDetail.style.display = "none";
+
+          let isRowOpen = false;
+
+          // 1. 操作列 (縦並び「編集」「削除」)
+          const tdActions = document.createElement("td");
+          tdActions.className = "admin-table-col-actions";
+          tdActions.style.textAlign = "center";
+
+          const actWrap = document.createElement("div");
+          actWrap.className = "admin-table-actions is-vertical";
+
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "app-btn app-btn-secondary app-btn-sm";
+          editBtn.textContent = "編集";
+          editBtn.onclick = (e) => {
+            e.stopPropagation();
+            this.openScheduleModal(item, tags);
+          };
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "app-btn app-btn-danger app-btn-sm";
+          delBtn.textContent = "削除";
+          delBtn.onclick = (e) => {
+            e.stopPropagation();
+            this.deleteRecord("schedule", item.id);
+          };
+
+          actWrap.appendChild(editBtn);
+          actWrap.appendChild(delBtn);
+          tdActions.appendChild(actWrap);
+          trMain.appendChild(tdActions);
+
+          // 2. 開閉トグル列 (操作とidの間)
+          const tdToggle = document.createElement("td");
+          tdToggle.style.textAlign = "center";
+          tdToggle.style.width = "75px";
+
+          const toggleBtn = document.createElement("button");
+          toggleBtn.type = "button";
+          toggleBtn.className = "admin-accordion-toggle-btn";
+          toggleBtn.id = `toggle-indicator-${item.id}`;
+          toggleBtn.textContent = "開く ▼";
+          toggleBtn.onclick = (e) => {
+            e.stopPropagation();
+            toggleAccordion();
+          };
+          tdToggle.appendChild(toggleBtn);
+          trMain.appendChild(tdToggle);
+
+          // 3. id列
+          const tdId = document.createElement("td");
+          tdId.style.textAlign = "center";
+          tdId.textContent = item.id;
+          trMain.appendChild(tdId);
+
+          // 4. タイトル列
+          const tdTitle = document.createElement("td");
+          tdTitle.innerHTML = `<span class="admin-schedule-title-text">${escapeHtml(item.title || "")}</span>`;
+          trMain.appendChild(tdTitle);
+
+          // 5. タグ列 (scheduleTag_id -> tagName)
+          const tdTag = document.createElement("td");
+          const tagObj = tagMap.get(String(item.scheduleTag_id));
+          if (tagObj) {
+            tdTag.innerHTML = `<span class="admin-schedule-tag-badge">${escapeHtml(tagObj.tagName)}</span>`;
+          } else if (item.scheduleTag_id) {
+            tdTag.innerHTML = `<span class="admin-schedule-tag-badge" style="opacity: 0.7;">ID: ${escapeHtml(item.scheduleTag_id)}</span>`;
+          } else {
+            tdTag.innerHTML = `<span style="color: #64748b;">-</span>`;
+          }
+          trMain.appendChild(tdTag);
+
+          // 6. 日にち / 時間 (2段表示)
+          const tdDateTime = document.createElement("td");
+          tdDateTime.className = "admin-table-col-notice-time";
+          tdDateTime.innerHTML = `
+            <div class="admin-table-twoline-datetime">
+              <div class="admin-time-row is-created">
+                <span class="admin-time-badge is-created" style="background: rgba(59, 130, 246, 0.2); color: #93c5fd; border-color: rgba(59, 130, 246, 0.3);">日にち</span>
+                <span class="admin-time-val">${escapeHtml(item.schedule_at || "-")}</span>
+              </div>
+              <div class="admin-time-row is-scheduled">
+                <span class="admin-time-badge is-scheduled" style="background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border-color: rgba(168, 85, 247, 0.3);">時間</span>
+                <span class="admin-time-val">${escapeHtml(item.time || "-")}</span>
+              </div>
+            </div>
+          `;
+          trMain.appendChild(tdDateTime);
+
+          // 7. 公開フラグ (トグルスイッチ表示)
+          const tdActive = document.createElement("td");
+          tdActive.style.textAlign = "center";
+
+          const isActive = item.is_active === 1 || item.is_active === true || item.is_active === "1";
+
+          const switchLabel = document.createElement("label");
+          switchLabel.className = "admin-switch-label";
+          switchLabel.style.cssText = "justify-content: center; margin: 0 auto;";
+
+          const switchInput = document.createElement("input");
+          switchInput.type = "checkbox";
+          switchInput.className = "admin-switch-input";
+          switchInput.checked = isActive;
+
+          const switchSlider = document.createElement("span");
+          switchSlider.className = "admin-switch-slider";
+
+          const statusText = document.createElement("span");
+          statusText.className = "admin-switch-status-text";
+          statusText.style.cssText = "font-size: 0.82rem; min-width: 42px; text-align: left;";
+          statusText.textContent = isActive ? "表示" : "非表示";
+
+          switchInput.onchange = (e) => {
+            e.stopPropagation();
+            const newActive = switchInput.checked ? 1 : 0;
+            statusText.textContent = newActive ? "表示" : "非表示";
+            item.is_active = newActive;
+            this.scheduleState.hasPendingChanges = true;
+            this.renderScheduleTab();
+          };
+
+          // トグルのクリックがアコーディオン開閉をトリガーしないようバブリング防止
+          switchLabel.onclick = (e) => e.stopPropagation();
+
+          switchLabel.appendChild(switchInput);
+          switchLabel.appendChild(switchSlider);
+          switchLabel.appendChild(statusText);
+          tdActive.appendChild(switchLabel);
+          trMain.appendChild(tdActive);
+
+          // ========================================================
+          // アコーディオン詳細行 (detail / Image / link)
+          // ========================================================
+          const tdDetailCell = document.createElement("td");
+          tdDetailCell.colSpan = 7;
+          tdDetailCell.className = "admin-schedule-detail-cell";
+
+          const detailBox = document.createElement("div");
+          detailBox.className = "admin-schedule-detail-box";
+
+          // 詳細 (detail)
+          const secDetail = document.createElement("div");
+          secDetail.className = "admin-schedule-detail-section";
+          secDetail.innerHTML = `
+            <div class="admin-schedule-detail-heading">
+              <span>📝 詳細</span>
+            </div>
+            <div class="admin-schedule-detail-body is-text">
+              ${item.detail ? escapeHtml(item.detail) : '<span style="color: #64748b;">(詳細なし)</span>'}
+            </div>
+          `;
+          detailBox.appendChild(secDetail);
+
+          // 画像 (Image)
+          const secImage = document.createElement("div");
+          secImage.className = "admin-schedule-detail-section";
+          const hasImg = item.Image || item.image;
+          if (hasImg) {
+            const imgUrl = api.resolveAssetUrl(hasImg, "schedule");
+            secImage.innerHTML = `
+              <div class="admin-schedule-detail-heading">
+                <span>🖼️ 画像</span>
+              </div>
+              <div class="admin-schedule-detail-body">
+                <div class="admin-schedule-img-wrap">
+                  <img src="${escapeHtml(imgUrl)}" alt="スケジュール画像" class="admin-schedule-detail-img" title="クリックで拡大表示" />
+                  <span class="admin-schedule-img-name">${escapeHtml(hasImg)}</span>
+                </div>
+              </div>
+            `;
+            secImage.querySelector("img").onclick = (e) => {
+              e.stopPropagation();
+              this.openImageDetailModal(imgUrl, item.title || "スケジュール画像", {
+                costumeName: item.title,
+                columnLabel: "スケジュール画像",
+                path: hasImg,
+              });
+            };
+          } else {
+            secImage.innerHTML = `
+              <div class="admin-schedule-detail-heading">
+                <span>🖼️ 画像</span>
+              </div>
+              <div class="admin-schedule-detail-body">
+                <span style="color: #64748b;">(画像なし)</span>
+              </div>
+            `;
+          }
+          detailBox.appendChild(secImage);
+
+          // リンク (link)
+          const secLink = document.createElement("div");
+          secLink.className = "admin-schedule-detail-section";
+          if (item.link) {
+            secLink.innerHTML = `
+              <div class="admin-schedule-detail-heading">
+                <span>🔗 リンク</span>
+              </div>
+              <div class="admin-schedule-detail-body">
+                <a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer" class="admin-schedule-link-anchor" title="${escapeHtml(item.link)}">
+                  ${escapeHtml(item.link)} ↗
+                </a>
+              </div>
+            `;
+          } else {
+            secLink.innerHTML = `
+              <div class="admin-schedule-detail-heading">
+                <span>🔗 リンク</span>
+              </div>
+              <div class="admin-schedule-detail-body">
+                <span style="color: #64748b;">(リンクなし)</span>
+              </div>
+            `;
+          }
+          detailBox.appendChild(secLink);
+
+          tdDetailCell.appendChild(detailBox);
+          trDetail.appendChild(tdDetailCell);
+
+          // 行クリックまたはトグルボタンでアコーディオン開閉
+          const toggleAccordion = () => {
+            isRowOpen = !isRowOpen;
+            trDetail.style.display = isRowOpen ? "table-row" : "none";
+            const indicator = trMain.querySelector(`#toggle-indicator-${item.id}`);
+            if (indicator) {
+              indicator.textContent = isRowOpen ? "閉じる ▲" : "開く ▼";
+              indicator.classList.toggle("is-open", isRowOpen);
+            }
+          };
+
+          trMain.onclick = toggleAccordion;
+
+          tbody.appendChild(trMain);
+          tbody.appendChild(trDetail);
+        });
+
+        table.appendChild(tbody);
+        tableContainer.appendChild(table);
+        dayBody.appendChild(tableContainer);
+      }
+
+      dayCard.appendChild(dayBody);
+      daysWrap.appendChild(dayCard);
+    });
+
+    card.appendChild(daysWrap);
     container.appendChild(card);
 
     this.container.innerHTML = "";
@@ -5484,6 +5655,18 @@ export class CrudController {
           };
         } else {
           this.scheduleState.currentRecords.push(payload);
+        }
+      }
+
+      // 保存したスケジュールの日付を含む週を選択状態に同期
+      const savedMatch = String(scheduleAtVal || "").trim().replace(/\//g, "-").match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (savedMatch) {
+        const savedD = new Date(Number(savedMatch[1]), Number(savedMatch[2]) - 1, Number(savedMatch[3]));
+        if (!isNaN(savedD.getTime())) {
+          const dow = savedD.getDay();
+          const diff = dow === 0 ? -6 : 1 - dow;
+          savedD.setDate(savedD.getDate() + diff);
+          this.scheduleSelectedMonday = savedD;
         }
       }
 
