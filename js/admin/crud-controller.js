@@ -4875,12 +4875,7 @@ export class CrudController {
             <th style="width: 60px; text-align: center;">id</th>
             <th>タイトル</th>
             <th style="width: 140px;">タグ</th>
-            <th class="admin-table-col-notice-time" style="width: 180px;">
-              <div class="admin-th-tworow">
-                <span>日にち</span>
-                <span class="admin-th-sub">時間</span>
-              </div>
-            </th>
+            <th style="width: 110px;">時間</th>
             <th style="width: 120px; text-align: center;">公開フラグ</th>
           </tr>
         `;
@@ -4969,21 +4964,9 @@ export class CrudController {
           }
           trMain.appendChild(tdTag);
 
-          // 6. 日にち / 時間 (2段表示)
+          // 6. 時間のみ表示
           const tdDateTime = document.createElement("td");
-          tdDateTime.className = "admin-table-col-notice-time";
-          tdDateTime.innerHTML = `
-            <div class="admin-table-twoline-datetime">
-              <div class="admin-time-row is-created">
-                <span class="admin-time-badge is-created" style="background: rgba(59, 130, 246, 0.2); color: #93c5fd; border-color: rgba(59, 130, 246, 0.3);">日にち</span>
-                <span class="admin-time-val">${escapeHtml(item.schedule_at || "-")}</span>
-              </div>
-              <div class="admin-time-row is-scheduled">
-                <span class="admin-time-badge is-scheduled" style="background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border-color: rgba(168, 85, 247, 0.3);">時間</span>
-                <span class="admin-time-val">${escapeHtml(item.time || "-")}</span>
-              </div>
-            </div>
-          `;
+          tdDateTime.innerHTML = `<span class="admin-time-val">${escapeHtml(item.time || "-")}</span>`;
           trMain.appendChild(tdDateTime);
 
           // 7. 公開フラグ (トグルスイッチ表示)
