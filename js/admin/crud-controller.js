@@ -442,7 +442,8 @@ export class CrudController {
       currentRecords: [],
       hasPendingChanges: false,
     };
-    this.movieListLibraryCache = ["sampleList.png"];
+    this.movieListLibraryCache = [];
+    this._sessionUploadedFilesMap = new Map();
 
     // セクション設定 (section) 専用のドラフト状態（更新反映ボタンを押すまでD1に保存しない）
     this.sectionState = {
@@ -1671,21 +1672,78 @@ export class CrudController {
   }
 
   /**
+   * セッション中にアップロードしたファイルを記録 (GitHub反映遅延対策)
+   */
+  recordSessionUploadedFile(folderPath, fileName) {
+    if (!folderPath || !fileName) return;
+    if (!this._sessionUploadedFilesMap) this._sessionUploadedFilesMap = new Map();
+    if (!this._sessionUploadedFilesMap.has(folderPath)) {
+      this._sessionUploadedFilesMap.set(folderPath, new Set());
+    }
+    this._sessionUploadedFilesMap.get(folderPath).add(fileName);
+  }
+
+  /**
+   * アセット管理から削除されたファイルを全ライブラリキャッシュから即時除去
+   */
+  removeDeletedFileFromCaches(filePath) {
+    if (!filePath || typeof filePath !== "string") return;
+    const parts = filePath.split("/");
+    const fileName = parts.pop();
+    const folderPath = parts.join("/");
+    if (!fileName) return;
+
+    if (this._sessionUploadedFilesMap?.has(folderPath)) {
+      this._sessionUploadedFilesMap.get(folderPath).delete(fileName);
+    }
+    if (this._folderLibraryCacheMap?.has(folderPath)) {
+      this._folderLibraryCacheMap.set(
+        folderPath,
+        this._folderLibraryCacheMap.get(folderPath).filter((f) => f !== fileName)
+      );
+    }
+
+    const arrayCacheKeys = [
+      "eventLibraryCache",
+      "noticeLibraryCache",
+      "scheduleLibraryCache",
+      "galleryLibraryCache",
+      "movieLibraryCache",
+      "movieListLibraryCache",
+      "shopLibraryCache",
+      "linkListLibraryCache",
+    ];
+    arrayCacheKeys.forEach((key) => {
+      if (Array.isArray(this[key])) {
+        this[key] = this[key].filter((f) => f !== fileName);
+      }
+    });
+
+    if (this.visualLibraryCache && typeof this.visualLibraryCache === "object") {
+      Object.keys(this.visualLibraryCache).forEach((field) => {
+        if (Array.isArray(this.visualLibraryCache[field])) {
+          this.visualLibraryCache[field] = this.visualLibraryCache[field].filter((f) => f !== fileName);
+        }
+      });
+    }
+
+    if (this.sectionImageCache && typeof this.sectionImageCache === "object") {
+      ["topLine", "outLine", "sectionBackground"].forEach((k) => {
+        if (this.sectionImageCache[k] instanceof Set) {
+          this.sectionImageCache[k].delete(fileName);
+        }
+      });
+    }
+  }
+
+  /**
    * 対象フォルダの実在ファイル一覧を GitHub / Worker プロキシから取得して返す
-   * @param {string} folderPath 例: "assets/visual/deformed"
-   * @param {string[]} fallbackDefaults 例: ["ELISA_defoemed.png", "sample_deformed.png"]
-   * @returns {Promise<string[]>}
+   * - GitHub API 取得成功時は「リポジトリに実在するファイルのみ」を正とし、削除済みファイルや古いデフォルトを残さない
+   * - 取得失敗時のみ直近キャッシュまたは fallbackDefaults へフォールバック
    */
   async fetchFolderLibraryFiles(folderPath, fallbackDefaults = []) {
     if (!this._folderLibraryCacheMap) {
       this._folderLibraryCacheMap = new Map();
-    }
-
-    const fileSet = new Set(fallbackDefaults);
-
-    // すでに取得済みのキャッシュがあればまずマージ
-    if (this._folderLibraryCacheMap.has(folderPath)) {
-      this._folderLibraryCacheMap.get(folderPath).forEach((f) => fileSet.add(f));
     }
 
     let files = null;
@@ -1720,16 +1778,27 @@ export class CrudController {
     }
 
     if (Array.isArray(files)) {
+      // GitHubから最新の実在一覧を取得できた場合は実在ファイルのみ採用 (.gitkeep等は除外)
+      const fileSet = new Set();
       files.forEach((item) => {
         if (item.type === "file" && item.name && !item.name.startsWith(".")) {
           fileSet.add(item.name);
         }
       });
+      // 直前にこのセッションでアップロードしたファイルがあれば反映遅延対策で補完
+      if (this._sessionUploadedFilesMap?.has(folderPath)) {
+        this._sessionUploadedFilesMap.get(folderPath).forEach((fn) => fileSet.add(fn));
+      }
+      const resultList = Array.from(fileSet);
+      this._folderLibraryCacheMap.set(folderPath, resultList);
+      return resultList;
     }
 
-    const resultList = Array.from(fileSet);
-    this._folderLibraryCacheMap.set(folderPath, resultList);
-    return resultList;
+    // 通信失敗時のみフォールバック
+    if (this._folderLibraryCacheMap.has(folderPath)) {
+      return [...this._folderLibraryCacheMap.get(folderPath)];
+    }
+    return [...fallbackDefaults];
   }
 
 
@@ -1834,23 +1903,18 @@ export class CrudController {
       Object.keys(visualFieldsConfig).map(async (field) => {
         const cfg = visualFieldsConfig[field];
         const ghFiles = await this.fetchFolderLibraryFiles(cfg.uploadPath, cfg.defaultLibrary);
-        const set = new Set([...ghFiles, ...(this.visualLibraryCache[field] || [])]);
-        allVisuals.forEach((row) => {
-          let val = row[field];
-          if (!val && cfg.fallbackKey) {
-            val = row[cfg.fallbackKey];
-          }
-          if (
-            val &&
-            typeof val === "string" &&
-            !val.startsWith("http://") &&
-            !val.startsWith("https://") &&
-            !val.startsWith("data:")
-          ) {
-            const fileName = val.split("/").pop();
-            if (fileName) set.add(fileName);
-          }
-        });
+        const set = new Set(ghFiles);
+        const curVal = currentData[field];
+        if (
+          curVal &&
+          typeof curVal === "string" &&
+          !curVal.startsWith("http://") &&
+          !curVal.startsWith("https://") &&
+          !curVal.startsWith("data:")
+        ) {
+          const fileName = curVal.split("/").pop();
+          if (fileName) set.add(fileName);
+        }
         this.visualLibraryCache[field] = Array.from(set);
       })
     );
@@ -2761,17 +2825,12 @@ export class CrudController {
       ...restoreState,
     };
 
-    // ライブラリ候補の集約
-    if (!this.eventLibraryCache) {
-      this.eventLibraryCache = [];
-    }
+    // ライブラリ候補の集約 (実在ファイルのみ同期、削除済みファイルは残さない)
     const ghEventFiles = await this.fetchFolderLibraryFiles("assets/event", ["samplebanner.jpg"]);
-    const librarySet = new Set([...ghEventFiles, ...this.eventLibraryCache]);
-    allEvents.forEach((row) => {
-      if (row.banner && typeof row.banner === "string" && !row.banner.startsWith("http")) {
-        librarySet.add(row.banner.split("/").pop());
-      }
-    });
+    const librarySet = new Set(ghEventFiles);
+    if (currentData.banner && typeof currentData.banner === "string" && !currentData.banner.startsWith("http")) {
+      librarySet.add(currentData.banner.split("/").pop());
+    }
     this.eventLibraryCache = Array.from(librarySet);
 
         const formatToInputDatetime = (val) => {
@@ -3610,18 +3669,12 @@ export class CrudController {
       ...restoreState,
     };
 
-    // ライブラリ候補の集約
-    if (!this.noticeLibraryCache) {
-      this.noticeLibraryCache = [];
-    }
+    // ライブラリ候補の集約 (実在ファイルのみ同期、削除済みファイルは残さない)
     const ghNoticeFiles = await this.fetchFolderLibraryFiles("assets/notice", ["noticesample.png"]);
-    const librarySet = new Set([...ghNoticeFiles, ...this.noticeLibraryCache]);
-    allNotices.forEach((row) => {
-      const img = row.Image || row.image;
-      if (img && typeof img === "string" && !img.startsWith("http")) {
-        librarySet.add(img.split("/").pop());
-      }
-    });
+    const librarySet = new Set(ghNoticeFiles);
+    if (currentData.Image && typeof currentData.Image === "string" && !currentData.Image.startsWith("http")) {
+      librarySet.add(currentData.Image.split("/").pop());
+    }
     this.noticeLibraryCache = Array.from(librarySet);
 
         const formatToInputDatetime = (val) => {
@@ -5201,18 +5254,12 @@ export class CrudController {
       ...restoreState,
     };
 
-    // ライブラリ候補の集約
-    if (!this.scheduleLibraryCache) {
-      this.scheduleLibraryCache = [];
-    }
+    // ライブラリ候補の集約 (実在ファイルのみ同期、削除済みファイルは残さない)
     const ghScheduleFiles = await this.fetchFolderLibraryFiles("assets/schedule", ["schedulesample.png"]);
-    const librarySet = new Set([...ghScheduleFiles, ...this.scheduleLibraryCache]);
-    allSchedules.forEach((row) => {
-      const img = row.Image || row.image;
-      if (img && typeof img === "string" && !img.startsWith("http")) {
-        librarySet.add(img.split("/").pop());
-      }
-    });
+    const librarySet = new Set(ghScheduleFiles);
+    if (currentData.Image && typeof currentData.Image === "string" && !currentData.Image.startsWith("http")) {
+      librarySet.add(currentData.Image.split("/").pop());
+    }
     this.scheduleLibraryCache = Array.from(librarySet);
 
     const convertGoogleDriveUrl = (url) => {
@@ -6243,18 +6290,12 @@ export class CrudController {
       ...restoreState,
     };
 
-    // ライブラリ候補の集約
-    if (!this.galleryLibraryCache) {
-      this.galleryLibraryCache = [];
-    }
+    // ライブラリ候補の集約 (実在ファイルのみ同期、削除済みファイルは残さない)
     const ghGalleryFiles = await this.fetchFolderLibraryFiles("assets/gallery", ["samplegallery.png"]);
-    const librarySet = new Set([...ghGalleryFiles, ...this.galleryLibraryCache]);
-    allGalleries.forEach((row) => {
-      const img = row.image;
-      if (img && typeof img === "string" && !img.startsWith("http")) {
-        librarySet.add(img.split("/").pop());
-      }
-    });
+    const librarySet = new Set(ghGalleryFiles);
+    if (currentData.image && typeof currentData.image === "string" && !currentData.image.startsWith("http")) {
+      librarySet.add(currentData.image.split("/").pop());
+    }
     this.galleryLibraryCache = Array.from(librarySet);
 
     const convertGoogleDriveUrl = (url) => {
@@ -7773,18 +7814,12 @@ export class CrudController {
       ...restoreState,
     };
 
-    // ライブラリ候補の集約
-    if (!this.movieLibraryCache) {
-      this.movieLibraryCache = [];
+    // ライブラリ候補の集約 (実在ファイルのみ同期、削除済みファイルは残さない)
+    const ghMovieFiles = await this.fetchFolderLibraryFiles("assets/movie", []);
+    const librarySet = new Set(ghMovieFiles);
+    if (currentData.movieImage && typeof currentData.movieImage === "string" && !currentData.movieImage.startsWith("http")) {
+      librarySet.add(currentData.movieImage.split("/").pop());
     }
-    const ghMovieFiles = await this.fetchFolderLibraryFiles("assets/movie", ["sample.png", "moviesample.png"]);
-    const librarySet = new Set([...ghMovieFiles, ...this.movieLibraryCache]);
-    allMovies.forEach((row) => {
-      const img = row.movieImage || row.image;
-      if (img && typeof img === "string" && !img.startsWith("http")) {
-        librarySet.add(img.split("/").pop());
-      }
-    });
     this.movieLibraryCache = Array.from(librarySet);
 
     const convertGoogleDriveUrl = (url) => {
@@ -8098,11 +8133,29 @@ export class CrudController {
             <img src="${escapeHtml(ytThumb)}" alt="YouTubeサムネイルプレビュー" />
           `;
         } else if (isTikTokUrl(mUrl)) {
+          const bindTikTokPreviewImg = (thumbUrl) => {
+            pBox.innerHTML = `<img src="${escapeHtml(thumbUrl)}" alt="TikTokサムネイルプレビュー" referrerpolicy="no-referrer" />`;
+            const previewImg = pBox.querySelector("img");
+            if (previewImg) {
+              let hasRetried = false;
+              previewImg.onerror = async () => {
+                if (!hasRetried && previewImg.src !== TIKTOK_THUMB_PLACEHOLDER) {
+                  hasRetried = true;
+                  const refreshed = await fetchTikTokThumbnail(mUrl, true);
+                  if (refreshed && refreshed !== previewImg.src) {
+                    previewImg.src = refreshed;
+                    return;
+                  }
+                }
+                previewImg.onerror = null;
+                previewImg.src = TIKTOK_THUMB_PLACEHOLDER;
+              };
+            }
+          };
+
           const cached = getCachedTikTokThumbnail(mUrl);
           if (cached) {
-            pBox.innerHTML = `
-              <img src="${escapeHtml(cached)}" alt="TikTokサムネイルプレビュー" referrerpolicy="no-referrer" />
-            `;
+            bindTikTokPreviewImg(cached);
           } else {
             pBox.innerHTML = `
               <div class="admin-movie-thumb-loading">
@@ -8112,9 +8165,7 @@ export class CrudController {
             fetchTikTokThumbnail(mUrl).then((thumb) => {
               if (form.querySelector('[name="movieUrl"]')?.value?.trim() !== mUrl) return;
               if (thumb) {
-                pBox.innerHTML = `
-                  <img src="${escapeHtml(thumb)}" alt="TikTokサムネイルプレビュー" referrerpolicy="no-referrer" />
-                `;
+                bindTikTokPreviewImg(thumb);
               } else {
                 pBox.innerHTML = `
                   <img src="${TIKTOK_THUMB_PLACEHOLDER}" alt="TikTokブランドプレビュー" />
@@ -8164,8 +8215,12 @@ export class CrudController {
       updatePreview();
     };
 
-    // 動画URL変更時も自動プレビュー更新
-    form.querySelector('[name="movieUrl"]').oninput = updatePreview;
+    // 動画URL変更時も自動プレビュー更新 (入力中の過剰リクエスト防止のため軽くデバウンス)
+    let movieUrlDebounceTimer = null;
+    form.querySelector('[name="movieUrl"]').oninput = () => {
+      if (movieUrlDebounceTimer) clearTimeout(movieUrlDebounceTimer);
+      movieUrlDebounceTimer = setTimeout(updatePreview, 250);
+    };
 
     // アップロードボタン押下
     form.querySelector('.admin-movie-upload-btn[data-field="movieImage"]').onclick = () => {
@@ -8760,6 +8815,7 @@ export class CrudController {
 
         Toast.success(`${fullFileName} を正常にアップロードしました`);
 
+        this.recordSessionUploadedFile("assets/movie", fullFileName);
         if (!this.movieLibraryCache.includes(fullFileName)) {
           this.movieLibraryCache.push(fullFileName);
         }
@@ -9925,17 +9981,12 @@ export class CrudController {
       ...restoreState,
     };
 
-    if (!this.movieListLibraryCache) {
-      this.movieListLibraryCache = [];
+    // ライブラリ候補の集約 (実在ファイルのみ同期、削除済みファイルは残さない)
+    const ghMovieListFiles = await this.fetchFolderLibraryFiles("assets/movieList", []);
+    const librarySet = new Set(ghMovieListFiles);
+    if (currentData.listImage && typeof currentData.listImage === "string" && !currentData.listImage.startsWith("http")) {
+      librarySet.add(currentData.listImage.split("/").pop());
     }
-    const ghMovieListFiles = await this.fetchFolderLibraryFiles("assets/movieList", ["sampleList.png"]);
-    const librarySet = new Set([...ghMovieListFiles, ...this.movieListLibraryCache]);
-    allMovieLists.forEach((row) => {
-      const img = row.listImage;
-      if (img && typeof img === "string" && !img.startsWith("http")) {
-        librarySet.add(img.split("/").pop());
-      }
-    });
     this.movieListLibraryCache = Array.from(librarySet);
 
     const convertGoogleDriveUrl = (url) => {
@@ -10676,18 +10727,12 @@ export class CrudController {
       ...restoreState,
     };
 
-    // ライブラリ候補の集約
-    if (!this.shopLibraryCache) {
-      this.shopLibraryCache = [];
+    // ライブラリ候補の集約 (実在ファイルのみ同期、削除済みファイルは残さない)
+    const ghShopFiles = await this.fetchFolderLibraryFiles("assets/shop", ["sampleShop.png"]);
+    const librarySet = new Set(ghShopFiles);
+    if (currentData.merchandiseImage && typeof currentData.merchandiseImage === "string" && !currentData.merchandiseImage.startsWith("http")) {
+      librarySet.add(currentData.merchandiseImage.split("/").pop());
     }
-    const ghShopFiles = await this.fetchFolderLibraryFiles("assets/shop", ["sampleShop.png", "samplegoods.png"]);
-    const librarySet = new Set([...ghShopFiles, ...this.shopLibraryCache]);
-    allShops.forEach((row) => {
-      const img = row.merchandiseImage || row.image;
-      if (img && typeof img === "string" && !img.startsWith("http")) {
-        librarySet.add(img.split("/").pop());
-      }
-    });
     this.shopLibraryCache = Array.from(librarySet);
 
     const convertGoogleDriveUrl = (url) => {
@@ -11653,21 +11698,16 @@ export class CrudController {
       ...restoreState,
     };
 
-    // ライブラリ候補の集約
-    if (!this.linkListLibraryCache) {
-      this.linkListLibraryCache = [];
-    }
+    // ライブラリ候補の集約 (実在ファイルのみ同期、削除済みファイルは残さない)
     const ghLinkFiles = await this.fetchFolderLibraryFiles("assets/link", [
       "booth.svg",
       "defaultbutton_typeA.svg",
       "defaultbutton_typeB.svg"
     ]);
-    const librarySet = new Set([...ghLinkFiles, ...this.linkListLibraryCache]);
-    allLinks.forEach((row) => {
-      if (row.buttonImage && typeof row.buttonImage === "string" && !row.buttonImage.startsWith("http")) {
-        librarySet.add(row.buttonImage.split("/").pop());
-      }
-    });
+    const librarySet = new Set(ghLinkFiles);
+    if (currentData.buttonImage && typeof currentData.buttonImage === "string" && !currentData.buttonImage.startsWith("http")) {
+      librarySet.add(currentData.buttonImage.split("/").pop());
+    }
     this.linkListLibraryCache = Array.from(librarySet);
 
     const convertGoogleDriveUrl = (url) => {
@@ -15905,18 +15945,7 @@ export class CrudController {
     otherSections.sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0));
     const sortedSections = profileItem ? [profileItem, ...otherSections] : otherSections;
 
-    // 画像ライブラリキャッシュ初期化
-    if (!this.sectionImageCache) {
-      this.sectionImageCache = {
-        topLine: new Set(["sample_topLine.png", "sample_topLine2.png"]),
-        outLine: new Set(["sample_outLine.png", "sample_outLine2.png"]),
-        sectionBackground: new Set([
-          "sample_sectionBackground.png",
-          "sample_sectionBackground2.jpg",
-          "sample_sectionBackground3.jpg",
-        ]),
-      };
-    }
+    // 画像ライブラリキャッシュを最新の実在ファイルで再構築 (削除済みファイルを残さない)
     const [topLineGh, outLineGh, bgGh] = await Promise.all([
       this.fetchFolderLibraryFiles("assets/section/topLine", ["sample_topLine.png", "sample_topLine2.png"]),
       this.fetchFolderLibraryFiles("assets/section/outLine", ["sample_outLine.png", "sample_outLine2.png"]),
@@ -15926,9 +15955,11 @@ export class CrudController {
         "sample_sectionBackground3.jpg",
       ]),
     ]);
-    topLineGh.forEach((f) => this.sectionImageCache.topLine.add(f));
-    outLineGh.forEach((f) => this.sectionImageCache.outLine.add(f));
-    bgGh.forEach((f) => this.sectionImageCache.sectionBackground.add(f));
+    this.sectionImageCache = {
+      topLine: new Set(topLineGh),
+      outLine: new Set(outLineGh),
+      sectionBackground: new Set(bgGh),
+    };
     rawSections.forEach((s) => {
       if (s.topLine) this.sectionImageCache.topLine.add(String(s.topLine).split("/").pop());
       if (s.outLine) this.sectionImageCache.outLine.add(String(s.outLine).split("/").pop());
@@ -17978,6 +18009,7 @@ export class CrudController {
           }
         }
 
+        this.removeDeletedFileFromCaches(file.path);
         Modal.close();
         Toast.success(`「${file.name}」を正常に削除しました`);
         if (onSuccess) await onSuccess();

@@ -57,12 +57,68 @@ const jsonResponse = (data, status = 200, extraHeaders = {}) => {
 };
 
 // ============================================================
-// TikTok oEmbed サムネイル解決ヘルパー
+// TikTok oEmbed + SSRメタデータ サムネイル解決ヘルパー
 // ============================================================
 const TIKTOK_THUMB_DEFAULT_TTL = 60 * 60 * 3; // 3時間 (10800秒)
 const TIKTOK_FETCH_TIMEOUT_MS = 8000;
-const TIKTOK_BROWSER_UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+const TIKTOK_APP_UA = "ElisaOfficialApp/1.0 (+https://elisafoster.pages.dev/)";
+
+const decodeHtmlEntities = (str) => {
+  if (!str) return "";
+  return String(str)
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+};
+
+const extractTikTokMetadataFromHtml = (html) => {
+  if (!html || typeof html !== "string") return null;
+
+  // 1. __UNIVERSAL_DATA_FOR_REHYDRATION__ (TikTok公開SSRデータ) から抽出
+  const universalMatch = html.match(
+    /<script\s+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/i
+  );
+  if (universalMatch && universalMatch[1]) {
+    try {
+      const parsed = JSON.parse(universalMatch[1]);
+      const itemStruct = parsed?.__DEFAULT_SCOPE__?.["webapp.video-detail"]?.itemInfo?.itemStruct;
+      if (itemStruct) {
+        const thumbUrl =
+          itemStruct.video?.cover ||
+          itemStruct.video?.originCover ||
+          itemStruct.video?.dynamicCover ||
+          itemStruct.imagePost?.cover?.imageURL?.urlList?.[0] ||
+          itemStruct.imagePost?.images?.[0]?.imageURL?.urlList?.[0] ||
+          null;
+        if (thumbUrl) {
+          return {
+            thumbnail_url: thumbUrl,
+            title: itemStruct.desc || "",
+            author_name: itemStruct.author?.nickname || itemStruct.author?.uniqueId || "",
+            video_id: itemStruct.id || null,
+          };
+        }
+      }
+    } catch {}
+  }
+
+  // 2. フォールバック: OGP (og:image) メタタグから抽出
+  const ogMatch =
+    html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+  if (ogMatch && ogMatch[1]) {
+    return {
+      thumbnail_url: decodeHtmlEntities(ogMatch[1]),
+      title: "",
+      author_name: "",
+      video_id: null,
+    };
+  }
+
+  return null;
+};
 
 const isAllowedTikTokHost = (hostname) => {
   const host = String(hostname || "").toLowerCase();
@@ -256,7 +312,7 @@ export default {
           const redirectResp = await fetchWithTimeout(rawInputUrl, {
             method: "GET",
             redirect: "follow",
-            headers: { "User-Agent": TIKTOK_BROWSER_UA },
+            headers: { "User-Agent": TIKTOK_APP_UA },
           });
           await redirectResp.body?.cancel();
           if (redirectResp.url) {
@@ -275,60 +331,90 @@ export default {
         }
 
         // 4. TikTok 公式 oEmbed API 呼び出し
-        const oembedEndpoint = `https://www.tiktok.com/oembed?url=${encodeURIComponent(normalized.canonicalUrl)}`;
-        const oembedResp = await fetchWithTimeout(oembedEndpoint, {
-          method: "GET",
-          headers: {
-            "User-Agent": TIKTOK_BROWSER_UA,
-            "Accept": "application/json",
-          },
-        });
+        let thumbnailUrl = null;
+        let title = "";
+        let authorName = "";
+        let videoId = normalized.videoId;
+        let oembedNotFound = false;
 
-        if (!oembedResp.ok) {
-          const status = oembedResp.status === 400 || oembedResp.status === 404 ? 404 : 502;
-          return jsonResponse(
-            {
-              success: false,
-              thumbnail_url: null,
-              canonical_url: normalized.canonicalUrl,
-              finalUrl: normalized.canonicalUrl,
-              video_id: normalized.videoId,
-              error: status === 404 ? "Video not found or private" : `TikTok oEmbed error (${oembedResp.status})`,
+        try {
+          const oembedEndpoint = `https://www.tiktok.com/oembed?url=${encodeURIComponent(normalized.canonicalUrl)}`;
+          const oembedResp = await fetchWithTimeout(oembedEndpoint, {
+            method: "GET",
+            headers: {
+              "User-Agent": TIKTOK_APP_UA,
+              "Accept": "application/json",
             },
-            status,
-            { "Cache-Control": "no-store" }
-          );
+          });
+
+          if (oembedResp.ok) {
+            const data = await oembedResp.json().catch(() => null);
+            if (data) {
+              if (data.thumbnail_url) thumbnailUrl = data.thumbnail_url;
+              if (data.title) title = data.title;
+              if (data.author_name) authorName = data.author_name;
+              if (data.embed_product_id && !videoId) videoId = String(data.embed_product_id);
+            }
+          } else if (oembedResp.status === 400 || oembedResp.status === 404) {
+            oembedNotFound = true;
+          }
+        } catch {}
+
+        // 5. oEmbed から thumbnail_url が返らなかった場合、標準URLの公開SSRメタデータから補完取得
+        if (!thumbnailUrl) {
+          try {
+            const pageResp = await fetchWithTimeout(normalized.canonicalUrl, {
+              method: "GET",
+              redirect: "follow",
+              headers: {
+                "User-Agent": TIKTOK_APP_UA,
+                "Accept": "text/html,application/xhtml+xml",
+                "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
+              },
+            });
+            if (pageResp.ok) {
+              const html = await pageResp.text();
+              const meta = extractTikTokMetadataFromHtml(html);
+              if (meta && meta.thumbnail_url) {
+                thumbnailUrl = meta.thumbnail_url;
+                if (!title && meta.title) title = meta.title;
+                if (!authorName && meta.author_name) authorName = meta.author_name;
+                if (!videoId && meta.video_id) videoId = String(meta.video_id);
+              }
+            } else if (pageResp.status === 404) {
+              oembedNotFound = true;
+            }
+          } catch {}
         }
 
-        const data = await oembedResp.json();
-        if (!data || !data.thumbnail_url) {
+        if (!thumbnailUrl) {
           return jsonResponse(
             {
               success: false,
               thumbnail_url: null,
               canonical_url: normalized.canonicalUrl,
               finalUrl: normalized.canonicalUrl,
-              video_id: normalized.videoId || data?.embed_product_id || null,
-              error: "thumbnail_url not available",
+              video_id: videoId,
+              error: oembedNotFound ? "Video not found or private" : "thumbnail_url not available",
             },
             404,
             { "Cache-Control": "no-store" }
           );
         }
 
-        // 5. 安全なTTLを算出して Cache API へ保存
+        // 6. 安全なTTLを算出して Cache API へ保存
         const configuredTtl = Number(env?.TIKTOK_THUMB_CACHE_TTL) || TIKTOK_THUMB_DEFAULT_TTL;
-        const ttlSeconds = computeSafeTikTokCacheTtl(data.thumbnail_url, configuredTtl);
+        const ttlSeconds = computeSafeTikTokCacheTtl(thumbnailUrl, configuredTtl);
 
         const response = jsonResponse(
           {
             success: true,
-            thumbnail_url: data.thumbnail_url,
-            title: data.title || "",
-            author_name: data.author_name || "",
+            thumbnail_url: thumbnailUrl,
+            title,
+            author_name: authorName,
             canonical_url: normalized.canonicalUrl,
             finalUrl: normalized.canonicalUrl,
-            video_id: normalized.videoId || data.embed_product_id || null,
+            video_id: videoId,
             cached_ttl_seconds: ttlSeconds,
           },
           200,
