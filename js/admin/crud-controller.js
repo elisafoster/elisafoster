@@ -18,6 +18,7 @@ const TIKTOK_THUMB_PLACEHOLDER = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0
 
 const GENERIC_VIDEO_PLACEHOLDER = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NDAgMzYwIiB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCI+PHJlY3Qgd2lkdGg9IjEwMCUiIGhlaWdodD0iMTAwJSIgZmlsbD0iIzFlMjkzYiIvPjxjaXJjbGUgY3g9IjMyMCIgY3k9IjE4MCIgcj0iNDQiIGZpbGw9IiMzOGJkZjgiIG9wYWNpdHk9IjAuMjUiLz48cG9seWdvbiBwb2ludHM9IjMxMiwxNjIgMzM4LDE4MCAzMTIsMTk4IiBmaWxsPSIjZmZmZmZmIi8+PC9zdmc+";
 
+const TIKTOK_LOCAL_CACHE_TTL_MS = 3 * 60 * 60 * 1000; // 3時間
 const tiktokOembedCache = new Map();
 
 function isTikTokUrl(url) {
@@ -27,36 +28,57 @@ function isTikTokUrl(url) {
 
 function getCachedTikTokThumbnail(url) {
   if (!url) return null;
-  if (tiktokOembedCache.has(url)) return tiktokOembedCache.get(url);
-  try {
-    const saved = localStorage.getItem("elisa_tiktok_thumb_" + url);
-    if (saved) {
-      tiktokOembedCache.set(url, saved);
-      return saved;
+  const now = Date.now();
+  if (tiktokOembedCache.has(url)) {
+    const entry = tiktokOembedCache.get(url);
+    if (entry && entry.url && entry.expiresAt > now) {
+      return entry.url;
     }
-  } catch (e) {}
+    tiktokOembedCache.delete(url);
+  }
+  try {
+    const raw = localStorage.getItem("elisa_tiktok_thumb_" + url);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.url && parsed.expiresAt > now) {
+        tiktokOembedCache.set(url, parsed);
+        return parsed.url;
+      }
+      localStorage.removeItem("elisa_tiktok_thumb_" + url);
+    }
+  } catch (e) {
+    // 旧形式の無期限文字列キャッシュは期限切れ扱いで破棄
+    try {
+      localStorage.removeItem("elisa_tiktok_thumb_" + url);
+    } catch (_) {}
+  }
   return null;
 }
 
-function setCachedTikTokThumbnail(url, thumbUrl) {
+function setCachedTikTokThumbnail(url, thumbUrl, ttlSeconds = 10800) {
   if (!url || !thumbUrl) return;
-  tiktokOembedCache.set(url, thumbUrl);
+  const ttlMs = Number(ttlSeconds) > 0 ? Number(ttlSeconds) * 1000 : TIKTOK_LOCAL_CACHE_TTL_MS;
+  const entry = { url: thumbUrl, expiresAt: Date.now() + Math.min(ttlMs, TIKTOK_LOCAL_CACHE_TTL_MS) };
+  tiktokOembedCache.set(url, entry);
   try {
-    localStorage.setItem("elisa_tiktok_thumb_" + url, thumbUrl);
+    localStorage.setItem("elisa_tiktok_thumb_" + url, JSON.stringify(entry));
   } catch (e) {}
 }
 
-async function fetchTikTokThumbnail(url) {
+async function fetchTikTokThumbnail(url, forceRefresh = false) {
   if (!url || !isTikTokUrl(url)) return null;
-  const cached = getCachedTikTokThumbnail(url);
-  if (cached) return cached;
+  if (!forceRefresh) {
+    const cached = getCachedTikTokThumbnail(url);
+    if (cached) return cached;
+  }
 
-  // 1. まず Worker API 経由で取得を試みる (短縮URLのリダイレクト解決対応)
+  // 1. まず Worker API 経由で取得を試みる (短縮URLのリダイレクト解決＋エッジキャッシュ対応)
   try {
-    const workerEndpoint = `/api/tiktok/thumb?url=${encodeURIComponent(url)}`;
+    const refreshParam = forceRefresh ? "&refresh=1" : "";
+    const workerEndpoint = `/api/tiktok/thumb?url=${encodeURIComponent(url)}${refreshParam}`;
     const res = await api.request(workerEndpoint, { method: "GET" }, true);
-    if (res && res.thumbnail_url) {
-      setCachedTikTokThumbnail(url, res.thumbnail_url);
+    if (res && res.success && res.thumbnail_url) {
+      setCachedTikTokThumbnail(url, res.thumbnail_url, res.cached_ttl_seconds);
       return res.thumbnail_url;
     }
   } catch (e) {
@@ -7520,6 +7542,23 @@ export class CrudController {
         if (imgDisplayUrl) {
           const imgEl = tdMovie.querySelector("img");
           if (imgEl) {
+            if (!hasImg && !ytThumb && isTikTokUrl(item.movieUrl)) {
+              let hasRetried = false;
+              imgEl.onerror = async () => {
+                if (!hasRetried && imgEl.src !== TIKTOK_THUMB_PLACEHOLDER) {
+                  hasRetried = true;
+                  const refreshed = await fetchTikTokThumbnail(item.movieUrl, true);
+                  if (refreshed && refreshed !== imgEl.src) {
+                    imgDisplayUrl = refreshed;
+                    imgEl.src = refreshed;
+                    return;
+                  }
+                }
+                imgEl.onerror = null;
+                imgDisplayUrl = TIKTOK_THUMB_PLACEHOLDER;
+                imgEl.src = TIKTOK_THUMB_PLACEHOLDER;
+              };
+            }
             imgEl.onclick = (e) => {
               e.stopPropagation();
               this.openImageDetailModal(imgDisplayUrl, `動画サムネイル (ID: ${item.id})`, {
@@ -7536,12 +7575,28 @@ export class CrudController {
             .then((thumbUrl) => {
               if (loadingWrap) loadingWrap.classList.remove("admin-movie-thumb-loading");
               if (thumbUrl && imgEl) {
+                let currentThumb = thumbUrl;
+                let hasRetried = false;
+                imgEl.onerror = async () => {
+                  if (!hasRetried && imgEl.src !== TIKTOK_THUMB_PLACEHOLDER) {
+                    hasRetried = true;
+                    const refreshed = await fetchTikTokThumbnail(item.movieUrl, true);
+                    if (refreshed && refreshed !== imgEl.src) {
+                      currentThumb = refreshed;
+                      imgEl.src = refreshed;
+                      return;
+                    }
+                  }
+                  imgEl.onerror = null;
+                  currentThumb = TIKTOK_THUMB_PLACEHOLDER;
+                  imgEl.src = TIKTOK_THUMB_PLACEHOLDER;
+                };
                 imgEl.src = thumbUrl;
                 imgEl.style.opacity = "1";
                 imgEl.style.cursor = "pointer";
                 imgEl.onclick = (e) => {
                   e.stopPropagation();
-                  this.openImageDetailModal(thumbUrl, `TikTok動画サムネイル (ID: ${item.id})`, {
+                  this.openImageDetailModal(currentThumb, `TikTok動画サムネイル (ID: ${item.id})`, {
                     costumeName: `動画 ID: ${item.id}`,
                     columnLabel: "動画サムネイル",
                     path: item.movieUrl,

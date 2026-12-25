@@ -46,13 +46,91 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, x-user-email",
+  "Access-Control-Max-Age": "86400",
 };
 
-const jsonResponse = (data, status = 200) => {
+const jsonResponse = (data, status = 200, extraHeaders = {}) => {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" }
+    headers: { ...corsHeaders, "Content-Type": "application/json; charset=utf-8", ...extraHeaders }
   });
+};
+
+// ============================================================
+// TikTok oEmbed サムネイル解決ヘルパー
+// ============================================================
+const TIKTOK_THUMB_DEFAULT_TTL = 60 * 60 * 3; // 3時間 (10800秒)
+const TIKTOK_FETCH_TIMEOUT_MS = 8000;
+const TIKTOK_BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+const isAllowedTikTokHost = (hostname) => {
+  const host = String(hostname || "").toLowerCase();
+  return host === "tiktok.com" || host.endsWith(".tiktok.com");
+};
+
+const needsTikTokRedirectResolution = (parsedUrl) => {
+  const host = parsedUrl.hostname.toLowerCase();
+  const path = parsedUrl.pathname;
+  if (host === "vt.tiktok.com" || host === "vm.tiktok.com" || host === "m.tiktok.com") {
+    return true;
+  }
+  if (/^\/t\/[^/]+/i.test(path) || /^\/v\/\d+/i.test(path)) {
+    return true;
+  }
+  return !/^\/@[^/]+\/(video|photo)\/\d+/i.test(path);
+};
+
+const normalizeTikTokUrl = (rawUrl) => {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (!["http:", "https:"].includes(parsed.protocol) || !isAllowedTikTokHost(parsed.hostname)) {
+    return null;
+  }
+
+  const standardMatch = parsed.pathname.match(/^\/(@[^/]+)\/(video|photo)\/(\d+)/i);
+  if (standardMatch) {
+    const [, userHandle, contentType, videoId] = standardMatch;
+    return {
+      canonicalUrl: `https://www.tiktok.com/${userHandle}/${contentType.toLowerCase()}/${videoId}`,
+      videoId,
+    };
+  }
+
+  return {
+    canonicalUrl: `https://www.tiktok.com${parsed.pathname.replace(/\/+$/, "")}`,
+    videoId: parsed.pathname.match(/\/(\d{15,22})/)?.[1] || null,
+  };
+};
+
+const computeSafeTikTokCacheTtl = (thumbnailUrl, maxTtlSeconds) => {
+  try {
+    const u = new URL(thumbnailUrl);
+    const expiresEpoch = Number(u.searchParams.get("x-expires"));
+    if (Number.isFinite(expiresEpoch) && expiresEpoch > 0) {
+      const nowEpoch = Math.floor(Date.now() / 1000);
+      const remaining = expiresEpoch - nowEpoch - 300; // 期限5分前に失効
+      if (remaining > 60) {
+        return Math.min(maxTtlSeconds, remaining);
+      }
+      return 60;
+    }
+  } catch {}
+  return maxTtlSeconds;
+};
+
+const fetchWithTimeout = async (target, options = {}, timeoutMs = TIKTOK_FETCH_TIMEOUT_MS) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(target, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 const notFoundResponse = () => {
@@ -85,9 +163,9 @@ const maskEmail = (email) => {
 };
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") {
-      return new Response(null, { headers: corsHeaders });
+      return new Response(null, { status: 204, headers: corsHeaders });
     }
 
     const url = new URL(request.url);
@@ -127,45 +205,154 @@ export default {
 
     // ============================================================
     // 0-1. TikTok サムネイル/リダイレクト解決プロキシ (/api/tiktok/thumb)
+    //      - 短縮URL (vt.tiktok.com / vm.tiktok.com 等) を標準URLに正規化
+    //      - 公式 oEmbed API から thumbnail_url を取得
+    //      - Cache API (3時間 / x-expires連動) でエッジキャッシュ
     // ============================================================
     if (pathParts[0] === "api" && pathParts[1] === "tiktok" && pathParts[2] === "thumb") {
-      const targetUrl = url.searchParams.get("url");
-      if (!targetUrl) {
-        return jsonResponse({ error: "url is required" }, 400);
+      if (request.method !== "GET") {
+        return jsonResponse({ success: false, thumbnail_url: null, error: "Method Not Allowed" }, 405);
+      }
+
+      const rawInputUrl = (url.searchParams.get("url") || "").trim();
+      const bypassCache = url.searchParams.get("refresh") === "1";
+
+      if (!rawInputUrl) {
+        return jsonResponse({ success: false, thumbnail_url: null, error: "url is required" }, 400);
+      }
+
+      let parsedInput;
+      try {
+        parsedInput = new URL(rawInputUrl);
+      } catch {
+        return jsonResponse({ success: false, thumbnail_url: null, error: "Invalid URL format" }, 400);
+      }
+
+      if (!["http:", "https:"].includes(parsedInput.protocol) || !isAllowedTikTokHost(parsedInput.hostname)) {
+        return jsonResponse({ success: false, thumbnail_url: null, error: "Only TikTok URLs are supported" }, 400);
+      }
+
+      // 1. Cache API 確認
+      const cache = typeof caches !== "undefined" ? caches.default : null;
+      const cacheKeyUrl = new URL(`${url.origin}/api/tiktok/thumb`);
+      cacheKeyUrl.searchParams.set("url", rawInputUrl);
+      const cacheKey = new Request(cacheKeyUrl.toString(), { method: "GET" });
+
+      if (cache && !bypassCache) {
+        try {
+          const cachedResp = await cache.match(cacheKey);
+          if (cachedResp) {
+            const hitResp = new Response(cachedResp.body, cachedResp);
+            hitResp.headers.set("X-Cache-Status", "HIT");
+            return hitResp;
+          }
+        } catch (cacheReadErr) {}
       }
 
       try {
-        let finalUrl = targetUrl;
-        // 短縮URL (vt.tiktok.com など) のリダイレクト先をサーバーサイドで追跡
-        if (targetUrl.includes("vt.tiktok.com") || targetUrl.includes("/t/")) {
-          const headResp = await fetch(targetUrl, {
+        // 2. 短縮URL・モバイルURLのリダイレクト先を解決
+        let resolvedUrl = rawInputUrl;
+        if (needsTikTokRedirectResolution(parsedInput)) {
+          const redirectResp = await fetchWithTimeout(rawInputUrl, {
             method: "GET",
             redirect: "follow",
-            headers: {
-              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-            }
+            headers: { "User-Agent": TIKTOK_BROWSER_UA },
           });
-          finalUrl = headResp.url || targetUrl;
+          await redirectResp.body?.cancel();
+          if (redirectResp.url) {
+            resolvedUrl = redirectResp.url;
+          }
         }
 
-        // 正規URLで oEmbed API を取得
-        const oembedEndpoint = `https://www.tiktok.com/oembed?url=${encodeURIComponent(finalUrl)}`;
-        const oembedResp = await fetch(oembedEndpoint, {
+        // 3. 標準URL (https://www.tiktok.com/@ユーザー名/video/動画ID) へ正規化
+        const normalized = normalizeTikTokUrl(resolvedUrl);
+        if (!normalized) {
+          return jsonResponse(
+            { success: false, thumbnail_url: null, error: "Could not resolve a valid TikTok video URL" },
+            400,
+            { "Cache-Control": "no-store" }
+          );
+        }
+
+        // 4. TikTok 公式 oEmbed API 呼び出し
+        const oembedEndpoint = `https://www.tiktok.com/oembed?url=${encodeURIComponent(normalized.canonicalUrl)}`;
+        const oembedResp = await fetchWithTimeout(oembedEndpoint, {
+          method: "GET",
           headers: {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-          }
+            "User-Agent": TIKTOK_BROWSER_UA,
+            "Accept": "application/json",
+          },
         });
 
-        if (oembedResp.ok) {
-          const data = await oembedResp.json();
-          if (data && data.thumbnail_url) {
-            return jsonResponse({ success: true, thumbnail_url: data.thumbnail_url, title: data.title });
-          }
+        if (!oembedResp.ok) {
+          const status = oembedResp.status === 400 || oembedResp.status === 404 ? 404 : 502;
+          return jsonResponse(
+            {
+              success: false,
+              thumbnail_url: null,
+              canonical_url: normalized.canonicalUrl,
+              finalUrl: normalized.canonicalUrl,
+              video_id: normalized.videoId,
+              error: status === 404 ? "Video not found or private" : `TikTok oEmbed error (${oembedResp.status})`,
+            },
+            status,
+            { "Cache-Control": "no-store" }
+          );
         }
 
-        return jsonResponse({ success: false, thumbnail_url: null, finalUrl });
+        const data = await oembedResp.json();
+        if (!data || !data.thumbnail_url) {
+          return jsonResponse(
+            {
+              success: false,
+              thumbnail_url: null,
+              canonical_url: normalized.canonicalUrl,
+              finalUrl: normalized.canonicalUrl,
+              video_id: normalized.videoId || data?.embed_product_id || null,
+              error: "thumbnail_url not available",
+            },
+            404,
+            { "Cache-Control": "no-store" }
+          );
+        }
+
+        // 5. 安全なTTLを算出して Cache API へ保存
+        const configuredTtl = Number(env?.TIKTOK_THUMB_CACHE_TTL) || TIKTOK_THUMB_DEFAULT_TTL;
+        const ttlSeconds = computeSafeTikTokCacheTtl(data.thumbnail_url, configuredTtl);
+
+        const response = jsonResponse(
+          {
+            success: true,
+            thumbnail_url: data.thumbnail_url,
+            title: data.title || "",
+            author_name: data.author_name || "",
+            canonical_url: normalized.canonicalUrl,
+            finalUrl: normalized.canonicalUrl,
+            video_id: normalized.videoId || data.embed_product_id || null,
+            cached_ttl_seconds: ttlSeconds,
+          },
+          200,
+          {
+            "Cache-Control": `public, max-age=${ttlSeconds}, s-maxage=${ttlSeconds}`,
+            "X-Cache-Status": "MISS",
+          }
+        );
+
+        if (cache && ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil(cache.put(cacheKey, response.clone()));
+        }
+        return response;
       } catch (err) {
-        return jsonResponse({ success: false, error: err.message, thumbnail_url: null });
+        const isTimeout = err?.name === "AbortError";
+        return jsonResponse(
+          {
+            success: false,
+            thumbnail_url: null,
+            error: isTimeout ? "Request to TikTok timed out" : err.message,
+          },
+          isTimeout ? 504 : 502,
+          { "Cache-Control": "no-store" }
+        );
       }
     }
 

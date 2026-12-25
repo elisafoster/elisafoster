@@ -961,34 +961,26 @@ export class MovieSection {
         knownVideoId = KNOWN_TIKTOK_SHORT_MAP[shortMatch[1]];
       }
 
-      // キャッシュにあれば即時適用
-      if (tiktokOembedCache.has(url)) {
-        const cached = tiktokOembedCache.get(url);
-        if (cached && typeof cached === "object" && cached.thumbnail) {
-          imgEl.src = cached.thumbnail;
-        } else if (typeof cached === "string") {
-          imgEl.src = cached;
-        }
-        return;
-      }
-
-      // 非同期で TikTok oEmbed API からサムネイルおよび videoId 取得を試みる (Worker プロキシ併用)
-      const fetchThumbnail = async () => {
+      // Worker API プロキシ経由で TikTok サムネイル・videoId を取得 (短縮URL対応 + エッジキャッシュ)
+      const fetchFromProxy = async (forceRefresh = false) => {
         let thumbUrl = null;
         let videoId = knownVideoId;
 
-        // 1. Worker API プロキシ経由 (短縮URLの展開対応)
+        // 1. Worker API プロキシ経由 (api.baseUrl を使用して静的サイトから確実にWorkerへ中継)
         try {
-          const wRes = await fetch(`/api/tiktok/thumb?url=${encodeURIComponent(url)}`);
+          const workerBase = (api.baseUrl || "").replace(/\/$/, "");
+          const refreshParam = forceRefresh ? "&refresh=1" : "";
+          const wRes = await fetch(`${workerBase}/api/tiktok/thumb?url=${encodeURIComponent(url)}${refreshParam}`);
           if (wRes.ok) {
             const wData = await wRes.json();
-            if (wData && wData.thumbnail_url) {
-              thumbUrl = wData.thumbnail_url;
+            if (wData && wData.success) {
+              if (wData.thumbnail_url) thumbUrl = wData.thumbnail_url;
+              if (wData.video_id) videoId = wData.video_id;
             }
           }
         } catch (e) {}
 
-        // 2. Worker未対応またはサムネイル未取得時は直接 oEmbed を試行
+        // 2. Worker未対応またはサムネイル未取得時は直接 oEmbed を試行 (標準URL向けフォールバック)
         if (!thumbUrl) {
           try {
             const oRes = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`);
@@ -1002,21 +994,44 @@ export class MovieSection {
           } catch (e) {}
         }
 
-        if (thumbUrl) {
+        if (thumbUrl || videoId) {
           tiktokOembedCache.set(url, {
             thumbnail: thumbUrl,
-            videoId: videoId,
-          });
-          imgEl.src = thumbUrl;
-        } else if (videoId) {
-          tiktokOembedCache.set(url, {
-            thumbnail: null,
-            videoId: videoId,
+            videoId,
+            expiresAt: Date.now() + 3 * 60 * 60 * 1000,
           });
         }
+        return { thumbUrl, videoId };
       };
 
-      fetchThumbnail();
+      // 署名URL期限切れ等の読み込みエラー時: 1回だけ refresh=1 で再取得し、失敗したらプレースホルダーへ
+      let hasRetried = false;
+      imgEl.onerror = async () => {
+        if (!hasRetried && imgEl.src !== TIKTOK_PLACEHOLDER_SVG) {
+          hasRetried = true;
+          tiktokOembedCache.delete(url);
+          const refreshed = await fetchFromProxy(true);
+          if (refreshed.thumbUrl && refreshed.thumbUrl !== imgEl.src) {
+            imgEl.src = refreshed.thumbUrl;
+            return;
+          }
+        }
+        imgEl.onerror = null;
+        imgEl.src = TIKTOK_PLACEHOLDER_SVG;
+      };
+
+      // メモリキャッシュが有効期限内なら即時適用
+      const cached = tiktokOembedCache.get(url);
+      if (cached && typeof cached === "object" && cached.thumbnail && (!cached.expiresAt || cached.expiresAt > Date.now())) {
+        imgEl.src = cached.thumbnail;
+        return;
+      }
+
+      fetchFromProxy(false).then(({ thumbUrl }) => {
+        if (thumbUrl) {
+          imgEl.src = thumbUrl;
+        }
+      });
       return;
     }
 

@@ -12,7 +12,7 @@ import { EventSection } from "./event-section.js?v=20261201_event_period_filter"
 import { NoticeSection } from "./notice-section.js?v=20261024_notice_flex_shrink_fix";
 import { ScheduleSection } from "./schedule-section.js?v=20261211_default_current_week";
 import { GallerySection } from "./gallery-section.js";
-import { MovieSection } from "./movie-section.js?v=20261025_playlist_autoplay_next";
+import { MovieSection } from "./movie-section.js?v=20261225_tiktok_thumb_proxy";
 import { ShopSection } from "./shop-section.js";
 import { LinkSection } from "./link-section.js";
 import { PwaInstaller } from "../common/pwa-installer.js";
